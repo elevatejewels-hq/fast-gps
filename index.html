@@ -158,9 +158,10 @@
     </div>
 </div>
 
-<!-- API KEY ENTRY (shown when no key is configured, reopened from the
-     Route Options drawer to change a stored key, and reopened automatically
-     when Google rejects the stored key; key stays on this device) -->
+<!-- API KEY ENTRY (recovery screen: the app boots on its built-in key with
+     no entry needed; this screen is reopened from the Route Options drawer
+     to set a custom key, and reopened automatically when Google rejects
+     the active key; a custom key stays on this device) -->
 <div id="key-screen" class="fixed inset-0 z-50 hidden items-center justify-center bg-[#050508]/95 backdrop-blur-md p-4">
     <div class="glass-card w-full max-w-sm rounded-3xl p-6 bg-[#151026]/95">
         <h3 class="text-lg font-bold mb-1">Google Maps API Key Needed</h3>
@@ -181,12 +182,14 @@
 <script>
 'use strict';
 /* ============================================================
-   CONFIG — paste a Google Maps API key here, OR leave empty and
-   enter it on the in-app key screen (stored in localStorage on
-   this device only). NEVER commit a real key to a public repo.
+   CONFIG — built-in Google Maps API key (embedded at the owner's
+   explicit order, 2026-12-11, so the app works on open with no
+   key entry). A custom key saved through the in-app key screen
+   (flagged in localStorage) overrides it on that device only.
    ============================================================ */
-const CONFIG = { GOOGLE_MAPS_API_KEY: '' };
+const CONFIG = { GOOGLE_MAPS_API_KEY: 'AIzaSyCMv-TIksJBRgJGbK3i7KPbuXJWCmFlmbs' };
 const KEY_STORAGE = 'gpsNavApiKey';
+const KEY_CUSTOM_STORAGE = 'gpsNavApiKeyCustom';
 
 const App = {
     key: '', map: null, panorama: null, svService: null,
@@ -274,9 +277,21 @@ const MAP_STYLES = [
 /* ============================================================
    BOOT / API KEY
    ============================================================ */
-function getKey() {
-    if (CONFIG.GOOGLE_MAPS_API_KEY) return CONFIG.GOOGLE_MAPS_API_KEY;
+function getStoredKey() {
     try { return localStorage.getItem(KEY_STORAGE) || ''; } catch (e) { return ''; }
+}
+function hasCustomKey() {
+    try { return localStorage.getItem(KEY_CUSTOM_STORAGE) === '1'; } catch (e) { return false; }
+}
+/* Active key: a stored key wins ONLY when it was saved through the key
+   screen in this version (custom flag set). Any older stored key (e.g. a
+   hand-typed one from before the built-in key existed) is ignored in
+   favour of the embedded default — so those phones self-heal on open. */
+function getKey() {
+    const stored = getStoredKey();
+    if (stored && hasCustomKey()) return stored;
+    if (CONFIG.GOOGLE_MAPS_API_KEY) return CONFIG.GOOGLE_MAPS_API_KEY;
+    return stored || '';
 }
 function showKeyScreen(opts) {
     opts = opts || {};
@@ -307,7 +322,10 @@ function boot() {
 $('key-save-btn').addEventListener('click', () => {
     const v = $('key-input').value.trim();
     if (!v) { $('key-error').textContent = 'Please paste a key first.'; $('key-error').classList.remove('hidden'); return; }
-    try { localStorage.setItem(KEY_STORAGE, v); } catch (e) { /* private mode: use for this session only */ }
+    try {
+        localStorage.setItem(KEY_STORAGE, v);
+        localStorage.setItem(KEY_CUSTOM_STORAGE, '1');
+    } catch (e) { /* private mode: use for this session only */ }
     App.key = v;
     hideKeyScreen();
     /* If the Maps script was already requested with the old key, only a
@@ -1285,7 +1303,7 @@ boot();
 startGps();
 
 /* Exposed for the local test harness (harmless in production) */
-window.__GPS_APP__ = { App, CONFIG, rampColor, haversineM, bearingDeg, signedDeltaDeg, normalizeRoute, currentStepInfo, isComplexStep, secondsTo, renderPills, renderLanes, triggerArrivalPrompt, Dash, projectOnRoute, pointAtDistance, routeBearingAt, updateTurnArrow, toggleEyeLevelView, checkStreetView, hideStreetView, showKeyScreen, hideKeyScreen, pickRecorderMimeType, extForMimeType, dashExt };
+window.__GPS_APP__ = { App, CONFIG, rampColor, haversineM, bearingDeg, signedDeltaDeg, normalizeRoute, currentStepInfo, isComplexStep, secondsTo, renderPills, renderLanes, triggerArrivalPrompt, Dash, projectOnRoute, pointAtDistance, routeBearingAt, updateTurnArrow, toggleEyeLevelView, checkStreetView, hideStreetView, showKeyScreen, hideKeyScreen, getKey, getStoredKey, hasCustomKey, pickRecorderMimeType, extForMimeType, dashExt };
 </script>
 </body>
 </html>
