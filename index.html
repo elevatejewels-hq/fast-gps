@@ -131,6 +131,7 @@
         <p class="text-xs text-gray-400">Search for a destination to see real route options.</p>
     </div>
     <button id="end-trip-btn" class="hidden mt-3 w-full py-2 px-4 rounded-xl bg-pink-600/50 border border-pink-400/40 text-pink-100 font-semibold text-xs">End Trip</button>
+    <button id="api-key-btn" class="mt-3 w-full py-2 px-4 rounded-xl bg-white/5 hover:bg-white/10 border border-white/10 text-gray-300 font-medium text-xs transition">API Key — View or Change the Stored Key</button>
 </div>
 
 <!-- ARRIVAL MODAL -->
@@ -157,13 +158,17 @@
     </div>
 </div>
 
-<!-- API KEY ENTRY (shown only when no key is configured; key stays on this device) -->
+<!-- API KEY ENTRY (shown when no key is configured, reopened from the
+     Route Options drawer to change a stored key, and reopened automatically
+     when Google rejects the stored key; key stays on this device) -->
 <div id="key-screen" class="fixed inset-0 z-50 hidden items-center justify-center bg-[#050508]/95 backdrop-blur-md p-4">
     <div class="glass-card w-full max-w-sm rounded-3xl p-6 bg-[#151026]/95">
         <h3 class="text-lg font-bold mb-1">Google Maps API Key Needed</h3>
         <p class="text-xs text-gray-300 leading-relaxed mb-4">This GPS needs a Google Maps API key (Maps JavaScript API + Routes + Places + Street View + Roads). Paste your key below — it is stored <b>only on this device</b> and never sent anywhere except Google.</p>
+        <p id="key-auth-msg" class="hidden text-[11px] leading-relaxed text-amber-300 bg-amber-500/10 border border-amber-400/30 rounded-xl px-3 py-2 mb-3"></p>
         <input id="key-input" type="text" placeholder="AIza…" class="w-full bg-black/40 border border-purple-500/30 rounded-xl px-3 py-2.5 text-sm outline-none mb-3">
         <button id="key-save-btn" class="w-full py-2.5 rounded-xl bg-gradient-to-r from-purple-600 to-pink-600 text-white font-semibold text-sm">Save Key &amp; Start</button>
+        <button id="key-cancel-btn" class="hidden w-full py-2 mt-2 rounded-xl bg-white/5 hover:bg-white/10 border border-white/10 text-gray-300 font-medium text-xs transition">Cancel</button>
         <p id="key-error" class="hidden text-[11px] text-rose-300 mt-2"></p>
     </div>
 </div>
@@ -193,6 +198,7 @@ const App = {
     speedLimitMph: null, lastLimitFetch: 0, lastLimitPos: null,
     trafficDelayMin: 0,
     svShownForStep: -1, svTimer: null, navigating: false,
+    mapsRequested: false,
     svManual: false, svManualPos: null,
     turnArrowDeg: null, turnArrowStep: -1,
     arrived: false,
@@ -272,11 +278,27 @@ function getKey() {
     if (CONFIG.GOOGLE_MAPS_API_KEY) return CONFIG.GOOGLE_MAPS_API_KEY;
     try { return localStorage.getItem(KEY_STORAGE) || ''; } catch (e) { return ''; }
 }
+function showKeyScreen(opts) {
+    opts = opts || {};
+    const stored = getKey();
+    $('key-input').value = stored || '';
+    const msg = $('key-auth-msg');
+    if (opts.message) { msg.textContent = opts.message; msg.classList.remove('hidden'); }
+    else { msg.classList.add('hidden'); }
+    $('key-error').classList.add('hidden');
+    /* Cancel only makes sense when a stored key exists to go back to */
+    $('key-cancel-btn').classList.toggle('hidden', !stored);
+    $('key-screen').classList.remove('hidden');
+    $('key-screen').classList.add('flex');
+}
+function hideKeyScreen() {
+    $('key-screen').classList.add('hidden');
+    $('key-screen').classList.remove('flex');
+}
 function boot() {
     App.key = getKey();
     if (!App.key) {
-        $('key-screen').classList.remove('hidden');
-        $('key-screen').classList.add('flex');
+        showKeyScreen();
         setStatus('API key needed', 'bg-amber-400 animate-pulse');
         return;
     }
@@ -287,14 +309,21 @@ $('key-save-btn').addEventListener('click', () => {
     if (!v) { $('key-error').textContent = 'Please paste a key first.'; $('key-error').classList.remove('hidden'); return; }
     try { localStorage.setItem(KEY_STORAGE, v); } catch (e) { /* private mode: use for this session only */ }
     App.key = v;
-    $('key-screen').classList.add('hidden');
-    $('key-screen').classList.remove('flex');
+    hideKeyScreen();
+    /* If the Maps script was already requested with the old key, only a
+       reload makes the corrected key take effect. */
+    if (App.mapsRequested) { location.reload(); return; }
     loadMapsApi();
 });
+$('key-cancel-btn').addEventListener('click', hideKeyScreen);
 function loadMapsApi() {
+    App.mapsRequested = true;
     setStatus('Loading map…', 'bg-amber-400 animate-pulse');
     window.__gpsInit = initMap;
-    window.gm_authFailure = () => { setStatus('API key rejected by Google', 'bg-rose-500'); showMsg('Google rejected this API key. Check the key and enabled APIs.', 6000); };
+    window.gm_authFailure = () => {
+        setStatus('API key rejected by Google', 'bg-rose-500');
+        showKeyScreen({ message: 'Google rejected this key — paste the key again with the copy button, don\'t type it.' });
+    };
     const s = document.createElement('script');
     s.src = 'https://maps.googleapis.com/maps/api/js?key=' + encodeURIComponent(App.key) + '&libraries=geometry&callback=__gpsInit&loading=async';
     s.async = true; s.defer = true;
@@ -1056,6 +1085,7 @@ $('hud-bar').addEventListener('click', () => toggleDrawer());
 $('drawer-handle').addEventListener('click', () => toggleDrawer(false));
 $('drawer-close').addEventListener('click', () => toggleDrawer(false));
 $('end-trip-btn').addEventListener('click', () => { toggleDrawer(false); triggerArrivalPrompt(); });
+$('api-key-btn').addEventListener('click', () => { toggleDrawer(false); showKeyScreen(); });
 
 function renderDrawer() {
     const box = $('route-options');
@@ -1094,7 +1124,30 @@ function renderDrawer() {
 const Dash = {
     recording: false, stream: null, recorder: null, chunks: [],
     seconds: 0, timer: null, fallbackAnim: null, clips: 0,
+    mimeType: '',
 };
+/* Pick the best recorder format this browser can actually produce.
+   MP4 first: iPhone Safari cannot play WebM, so clips saved as .webm
+   open as an unplayable black page there. Falls back through WebM
+   variants, then to '' (recorder default) when nothing is supported. */
+const REC_MIME_CANDIDATES = [
+    'video/mp4;codecs=avc1',
+    'video/mp4',
+    'video/webm;codecs=vp9,opus',
+    'video/webm;codecs=vp8,opus',
+    'video/webm',
+];
+function pickRecorderMimeType() {
+    if (typeof MediaRecorder === 'undefined' || typeof MediaRecorder.isTypeSupported !== 'function') return '';
+    for (const t of REC_MIME_CANDIDATES) {
+        try { if (MediaRecorder.isTypeSupported(t)) return t; } catch (e) { /* keep looking */ }
+    }
+    return '';
+}
+function extForMimeType(t) { return t && t.indexOf('mp4') !== -1 ? 'mp4' : 'webm'; }
+function dashExt() {
+    return extForMimeType(Dash.mimeType || (Dash.chunks[0] && Dash.chunks[0].type) || '');
+}
 const dashcamIdle = $('dashcam-idle'), dashcamActive = $('dashcam-active'),
       dashcamVideo = $('dashcam-video'), fallbackCanvas = $('dashcam-fallback-canvas'),
       dashcamTimer = $('dashcam-timer'), midRightToast = $('mid-right-saved-toast');
@@ -1116,7 +1169,10 @@ async function startDashcam() {
             dashcamVideo.classList.remove('hidden');
             fallbackCanvas.classList.add('hidden');
             if (typeof MediaRecorder !== 'undefined') {
-                Dash.recorder = new MediaRecorder(Dash.stream);
+                Dash.mimeType = pickRecorderMimeType();
+                Dash.recorder = Dash.mimeType
+                    ? new MediaRecorder(Dash.stream, { mimeType: Dash.mimeType })
+                    : new MediaRecorder(Dash.stream);
                 Dash.recorder.ondataavailable = e => { if (e.data && e.data.size > 0) Dash.chunks.push(e.data); };
                 Dash.recorder.start(1000);
             }
@@ -1155,7 +1211,7 @@ function startSimulatedDashcamFeed() {
 }
 function downloadChunks(chunks, filename) {
     if (!chunks.length) { showMsg('No recording captured yet.'); return false; }
-    const blob = new Blob(chunks, { type: chunks[0].type || 'video/webm' });
+    const blob = new Blob(chunks, { type: Dash.mimeType || chunks[0].type || 'video/webm' });
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.style.display = 'none'; a.href = url; a.download = filename;
@@ -1167,7 +1223,7 @@ function saveMidDriveClip() {
     // Snapshot of everything recorded so far; the continuous recording keeps running.
     Dash.clips++;
     if (Dash.chunks.length) {
-        downloadChunks(Dash.chunks.slice(), 'Dashcam_Clip_' + Dash.clips + '_' + new Date().toISOString().slice(0, 10) + '.webm');
+        downloadChunks(Dash.chunks.slice(), 'Dashcam_Clip_' + Dash.clips + '_' + new Date().toISOString().slice(0, 10) + '.' + dashExt());
     } else {
         showMsg('Camera preview only — no recording to save (camera was blocked).');
         return;
@@ -1186,7 +1242,7 @@ function stopAndResetDashcam() {
     if (Dash.fallbackAnim) cancelAnimationFrame(Dash.fallbackAnim);
     if (Dash.recorder && Dash.recorder.state !== 'inactive') { try { Dash.recorder.stop(); } catch (e) {} }
     if (Dash.stream) { Dash.stream.getTracks().forEach(t => t.stop()); Dash.stream = null; }
-    Dash.chunks = []; Dash.seconds = 0;
+    Dash.chunks = []; Dash.seconds = 0; Dash.mimeType = '';
     dashcamActive.classList.add('hidden');
     dashcamIdle.classList.remove('hidden');
 }
@@ -1212,10 +1268,10 @@ $('arrival-save-btn').addEventListener('click', () => {
         setTimeout(() => { stopAndResetDashcam(); closeArrivalModal(); }, 1500);
     };
     if (Dash.recorder && Dash.recorder.state !== 'inactive') {
-        Dash.recorder.onstop = () => { downloadChunks(Dash.chunks, 'Dashcam_Trip_' + new Date().toISOString().slice(0, 10) + '.webm'); finish(); };
+        Dash.recorder.onstop = () => { downloadChunks(Dash.chunks, 'Dashcam_Trip_' + new Date().toISOString().slice(0, 10) + '.' + dashExt()); finish(); };
         Dash.recorder.stop();
     } else {
-        if (Dash.chunks.length) downloadChunks(Dash.chunks, 'Dashcam_Trip_' + new Date().toISOString().slice(0, 10) + '.webm');
+        if (Dash.chunks.length) downloadChunks(Dash.chunks, 'Dashcam_Trip_' + new Date().toISOString().slice(0, 10) + '.' + dashExt());
         else showMsg('No dashcam recording to save.');
         finish();
     }
@@ -1229,7 +1285,7 @@ boot();
 startGps();
 
 /* Exposed for the local test harness (harmless in production) */
-window.__GPS_APP__ = { App, CONFIG, rampColor, haversineM, bearingDeg, signedDeltaDeg, normalizeRoute, currentStepInfo, isComplexStep, secondsTo, renderPills, renderLanes, triggerArrivalPrompt, Dash, projectOnRoute, pointAtDistance, routeBearingAt, updateTurnArrow, toggleEyeLevelView, checkStreetView, hideStreetView };
+window.__GPS_APP__ = { App, CONFIG, rampColor, haversineM, bearingDeg, signedDeltaDeg, normalizeRoute, currentStepInfo, isComplexStep, secondsTo, renderPills, renderLanes, triggerArrivalPrompt, Dash, projectOnRoute, pointAtDistance, routeBearingAt, updateTurnArrow, toggleEyeLevelView, checkStreetView, hideStreetView, showKeyScreen, hideKeyScreen, pickRecorderMimeType, extForMimeType, dashExt };
 </script>
 </body>
 </html>
