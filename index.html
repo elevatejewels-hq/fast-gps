@@ -55,6 +55,20 @@
        the map, under every HUD element; rear-camera detections drawn as
        frosted-glass vehicle shapes. Never intercepts touches. */
     #glass-cars-canvas { position:absolute; inset:0; z-index:5; display:none; pointer-events:none; }
+    /* Top-bar cleanup (owner 2026-12-11): the wide "Where to?" bar and the
+       "GPS live" pill no longer sit permanently up top. A circular glass
+       search button (#search-toggle-btn) is the only top-left control; the
+       full bar (#search-bar-wrap) grows out of that corner on tap and
+       shrinks back on an outside tap or when navigation starts. */
+    @keyframes searchBarIn { from { opacity:0; transform:scale(.5); } to { opacity:1; transform:scale(1); } }
+    @keyframes searchBarOut { from { opacity:1; transform:scale(1); } to { opacity:0; transform:scale(.5); } }
+    #search-bar-wrap.search-anim-in { animation:searchBarIn .22s cubic-bezier(.2,.9,.3,1.15); transform-origin:22px 22px; }
+    #search-bar-wrap.search-anim-out { animation:searchBarOut .16s ease-in forwards; transform-origin:22px 22px; }
+    #search-toggle-btn { box-shadow:0 6px 22px rgba(0,0,0,.45); }
+    /* Relocated status pill: floats centered just above the bottom HUD bar
+       and fades in only while a message needs showing. */
+    @keyframes statusIn { from { opacity:0; } to { opacity:1; } }
+    #status-badge.status-anim-in { animation:statusIn .25s ease-out; }
     /* Dashcam expanded view (owner 2026-12-11, revised): a medium window
        slightly above screen center — no longer bottom-anchored growth —
        with a back arrow floating just above it. One class toggle. */
@@ -133,9 +147,16 @@
     </div>
 </div>
 
-<!-- TOP SEARCH BAR -->
-<div class="fixed top-3 left-3 right-3 z-20 flex gap-2 items-start pointer-events-none">
-    <div class="relative pointer-events-auto flex-1 max-w-md">
+<!-- TOP-LEFT SEARCH (owner top-bar cleanup, 2026-12-11): no permanent wide
+     bar and no "GPS live" pill up top. The only top-left control is a small
+     circular glass search button; tapping it expands the full "Where to?"
+     bar (input + GO + autocomplete, unchanged inside), and an outside tap
+     or the start of navigation collapses it back to the button. -->
+<button id="search-toggle-btn" aria-label="Search for a destination" class="fixed top-3 left-3 z-20 glass-card rounded-full w-11 h-11 flex items-center justify-center cursor-pointer">
+    <svg class="w-5 h-5 text-purple-200" fill="none" stroke="currentColor" stroke-width="2.2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M21 21l-4.35-4.35M17 10.5a6.5 6.5 0 11-13 0 6.5 6.5 0 0113 0z"/></svg>
+</button>
+<div id="search-bar-wrap" class="fixed top-3 left-3 right-3 z-20 hidden pointer-events-none">
+    <div class="relative pointer-events-auto max-w-md">
         <div class="glass-card rounded-2xl flex items-center gap-2 px-3 py-2">
             <svg class="w-4 h-4 text-purple-300 shrink-0" fill="none" stroke="currentColor" stroke-width="2.2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M21 21l-4.35-4.35M17 10.5a6.5 6.5 0 11-13 0 6.5 6.5 0 0113 0z"/></svg>
             <input id="dest-input" type="text" placeholder="Where to?" autocomplete="off"
@@ -144,10 +165,16 @@
         </div>
         <div id="ac-dropdown" class="hidden absolute left-0 right-0 top-full mt-2 glass-card rounded-2xl overflow-hidden z-50 max-h-64 overflow-y-auto"></div>
     </div>
-    <div id="status-badge" class="glass-card rounded-xl px-3 py-2 text-[11px] text-gray-300 pointer-events-auto hidden sm:flex items-center gap-2">
-        <span id="status-dot" class="w-2 h-2 rounded-full bg-amber-400 animate-pulse"></span>
-        <span id="status-text">Starting…</span>
-    </div>
+</div>
+
+<!-- STATUS PILL (relocated out of the top bar, 2026-12-11): floats centered
+     just above the bottom HUD bar and appears only while a message needs
+     showing — routine messages fade away after a few seconds, sticky ones
+     (a routing failure with its reason, GPS denied) stay until the next
+     action, exactly as the old top pill behaved. Never takes touches. -->
+<div id="status-badge" class="fixed left-1/2 -translate-x-1/2 bottom-24 z-20 glass-card rounded-2xl px-3.5 py-1.5 text-[11px] text-gray-200 hidden items-center gap-2 pointer-events-none max-w-[92vw] text-center">
+    <span id="status-dot" class="w-2 h-2 rounded-full bg-amber-400 animate-pulse shrink-0"></span>
+    <span id="status-text">Starting…</span>
 </div>
 
 <!-- RIGHT-DOCKED NOTIFICATION PILLS (real state, spec-driven) -->
@@ -204,6 +231,10 @@
         <div class="flex flex-col">
             <span id="hud-arrival" class="text-lg font-bold tracking-tight text-gray-100">--:--</span>
             <span class="text-[8px] uppercase tracking-wider text-gray-400">Arrival</span>
+            <span id="hud-nav-state" class="hidden items-center gap-1 mt-0.5">
+                <span class="w-1.5 h-1.5 rounded-full bg-emerald-400"></span>
+                <span class="text-[8px] uppercase tracking-wider text-emerald-300 font-semibold">Navigating</span>
+            </span>
         </div>
         <div id="hud-lanes" class="flex items-center gap-2.5"></div>
         <div class="flex flex-col items-end">
@@ -228,6 +259,14 @@
     </div>
     <div id="route-options" class="space-y-3 pb-2">
         <p class="text-xs text-gray-400">Search for a destination to see real route options.</p>
+    </div>
+    <div class="mt-4">
+        <p class="text-[10px] uppercase tracking-wider text-gray-400 mb-2">Avoid</p>
+        <div class="flex gap-2">
+            <button id="avoid-tolls-btn" class="flex-1 py-2 px-3 rounded-xl border text-xs font-medium transition" aria-pressed="false">Tolls</button>
+            <button id="avoid-highways-btn" class="flex-1 py-2 px-3 rounded-xl border text-xs font-medium transition" aria-pressed="false">Highways</button>
+            <button id="avoid-ferries-btn" class="flex-1 py-2 px-3 rounded-xl border text-xs font-medium transition" aria-pressed="false">Ferries</button>
+        </div>
     </div>
     <button id="end-trip-btn" class="hidden mt-3 w-full py-2 px-4 rounded-xl bg-pink-600/50 border border-pink-400/40 text-pink-100 font-semibold text-xs">End Trip</button>
     <button id="api-key-btn" class="mt-3 w-full py-2 px-4 rounded-xl bg-white/5 hover:bg-white/10 border border-white/10 text-gray-300 font-medium text-xs transition">API Key — View or Change the Stored Key</button>
@@ -300,9 +339,10 @@ const App = {
     svArrowDeg: null, svPreviewDir: null,
     speedLimitMph: null, lastLimitFetch: 0, lastLimitPos: null,
     trafficDelayMin: 0,
+    routePrefs: { tolls: false, highways: false, ferries: false },
     svShownForStep: -1, svTimer: null, navigating: false,
     mapsRequested: false,
-    gpsDenied: false, pendingRoute: false, statusHold: false,
+    gpsDenied: false, pendingRoute: false, statusHold: false, searchExpanded: false,
     svManual: false, svManualPos: null,
     turnArrowDeg: null, turnArrowStep: -1,
     arrived: false,
@@ -317,10 +357,34 @@ function showMsg(text, ms) {
     clearTimeout(showMsg._t);
     if (ms !== 0) showMsg._t = setTimeout(() => t.classList.add('hidden'), ms || 3200);
 }
+/* Status pill (relocated out of the top bar, owner cleanup 2026-12-11): the
+   badge floats just above the bottom HUD bar and is only on screen while a
+   message needs showing — a routine message fades away after a few seconds;
+   a sticky one (below) never auto-hides. The text/dot ids are unchanged, so
+   every existing status call site behaves exactly as before. */
+const STATUS_AUTOHIDE_MS = 4000;
+let statusHideTimer = null;
+function showStatusBadge() {
+    if (statusHideTimer) { clearTimeout(statusHideTimer); statusHideTimer = null; }
+    const b = $('status-badge');
+    b.classList.remove('hidden'); b.classList.add('flex');
+    b.classList.remove('status-anim-in'); void b.offsetWidth; b.classList.add('status-anim-in');
+}
+function scheduleStatusHide() {
+    if (statusHideTimer) clearTimeout(statusHideTimer);
+    statusHideTimer = setTimeout(() => {
+        statusHideTimer = null;
+        if (App.statusHold) return; // a sticky message never auto-hides
+        const b = $('status-badge');
+        b.classList.add('hidden'); b.classList.remove('flex');
+    }, STATUS_AUTOHIDE_MS);
+}
 function setStatus(text, color) {
     if (App.statusHold) return; // a sticky message (routing failure, GPS denied) stays until the next action
     $('status-text').textContent = text;
-    $('status-dot').className = 'w-2 h-2 rounded-full ' + (color || 'bg-emerald-400');
+    $('status-dot').className = 'w-2 h-2 rounded-full shrink-0 ' + (color || 'bg-emerald-400');
+    showStatusBadge();
+    scheduleStatusHide();
 }
 /* Sticky status: stays on the pill until the next real action (a new route
    request, a GPS fix after a denial, an auth failure) clears it — routine
@@ -328,9 +392,24 @@ function setStatus(text, color) {
 function setStatusSticky(text, color) {
     App.statusHold = true;
     $('status-text').textContent = text;
-    $('status-dot').className = 'w-2 h-2 rounded-full ' + (color || 'bg-rose-500');
+    $('status-dot').className = 'w-2 h-2 rounded-full shrink-0 ' + (color || 'bg-rose-500');
+    showStatusBadge(); // and no auto-hide while the hold stands
 }
-function clearStatusHold() { App.statusHold = false; }
+function clearStatusHold() {
+    if (!App.statusHold) return;
+    App.statusHold = false;
+    /* The next action usually replaces the message at once; if nothing does,
+       the cleared message fades like a routine one instead of lingering. */
+    scheduleStatusHide();
+}
+/* The green "Navigating" state lives in the bottom HUD bar (owner cleanup
+   2026-12-11): lit while App.navigating is on, dark when the trip ends. */
+function setNavIndicator(on) {
+    const el = $('hud-nav-state');
+    if (!el) return;
+    el.classList.toggle('hidden', !on);
+    el.classList.toggle('flex', on);
+}
 function fmtClock(date) {
     let h = date.getHours(), m = date.getMinutes();
     const ap = h >= 12 ? 'PM' : 'AM'; h = h % 12 || 12;
@@ -621,6 +700,51 @@ $('route-btn').addEventListener('click', () => {
     });
 });
 
+/* ============================================================
+   COLLAPSIBLE SEARCH (owner top-bar cleanup, 2026-12-11): the wide
+   "Where to?" bar is NOT open by default — the top-left corner holds
+   only a circular glass search button. Tapping it grows the full bar
+   out of that corner and focuses the input at once; tapping anywhere
+   outside the bar, or navigation starting, shrinks it back to the
+   button. The bar's contents (input, GO, autocomplete) are untouched.
+   ============================================================ */
+let searchCloseTimer = null;
+function setSearchExpanded(open) {
+    const wrap = $('search-bar-wrap'), btn = $('search-toggle-btn'), input = $('dest-input');
+    if (!wrap || !btn) return;
+    if (open) {
+        if (searchCloseTimer) { clearTimeout(searchCloseTimer); searchCloseTimer = null; }
+        wrap.classList.remove('search-anim-out');
+        wrap.classList.remove('hidden');
+        wrap.classList.add('search-anim-in');
+        btn.classList.add('hidden');
+        App.searchExpanded = true;
+        if (input) input.focus(); // keyboard up right away
+    } else {
+        App.searchExpanded = false;
+        hideAcDropdown();
+        btn.classList.remove('hidden');
+        if (!wrap.classList.contains('hidden')) {
+            wrap.classList.remove('search-anim-in');
+            wrap.classList.add('search-anim-out');
+            if (searchCloseTimer) clearTimeout(searchCloseTimer);
+            searchCloseTimer = setTimeout(() => {
+                searchCloseTimer = null;
+                wrap.classList.add('hidden');
+                wrap.classList.remove('search-anim-out');
+            }, 170);
+        }
+    }
+}
+$('search-toggle-btn').addEventListener('click', () => setSearchExpanded(true));
+document.addEventListener('click', (e) => {
+    if (!App.searchExpanded) return;
+    const wrap = $('search-bar-wrap'), btn = $('search-toggle-btn');
+    if (wrap && wrap.contains(e.target)) return; // taps inside the bar keep it open
+    if (btn && btn.contains(e.target)) return;
+    setSearchExpanded(false);
+});
+
 function requestRoute() {
     if (!chosenPlace) { showMsg('Choose a destination first.'); return; }
     if (!App.map) { showMsg('Map is still loading — try again in a moment.'); return; }
@@ -657,6 +781,8 @@ function requestRoute() {
             renderDrawer();
             setStatus('Navigating', 'bg-emerald-400');
             App.navigating = true;
+            setNavIndicator(true);
+            setSearchExpanded(false); // navigation started: the bar shrinks back to the button
             $('end-trip-btn').classList.remove('hidden');
             fetchSpeedLimit(true);
         })
@@ -698,6 +824,13 @@ function computeRoutes(origin, dest) {
         units: 'IMPERIAL',
         languageCode: 'en-US',
     };
+    /* Route options from the drawer (Avoid tolls / highways / ferries):
+       sent as Routes API routeModifiers, and only when at least one is
+       on — the default request stays exactly as it was. */
+    const prefs = App.routePrefs || {};
+    if (prefs.tolls || prefs.highways || prefs.ferries) {
+        body.routeModifiers = { avoidTolls: !!prefs.tolls, avoidHighways: !!prefs.highways, avoidFerries: !!prefs.ferries };
+    }
     return fetch('https://routes.googleapis.com/directions/v2:computeRoutes', {
         method: 'POST',
         headers: apiHeaders({ 'Content-Type': 'application/json', 'X-Goog-FieldMask': ROUTES_FIELD_MASK }),
@@ -822,15 +955,11 @@ function drawRouteLines(coveredM) {
         App.passedLine = new google.maps.Polyline({ map: App.map, strokeColor: '#6b7280', strokeWeight: 6, strokeOpacity: 0.9, zIndex: 5, lineCap: 'round' });
     }
     App.passedLine.setPath(passedPath);
-    // remaining: reuse segment polylines, rebuilt when the split chunk changes
+    // remaining: gradient segment polylines, rebuilt on every fix
     const remaining = [];
     if (splitPt) remaining.push(splitPt);
     for (let i = split + 1; i < path.length; i++) remaining.push(path[i]);
     const CH = 20; // gradient chunks
-    const chunkIdx = Math.floor((coveredM / Math.max(1, totalM)) * CH);
-    if (drawRouteLines._chunk === chunkIdx && App.gradLines.length) {
-        // just extend first segment backwards cheaply: rebuild anyway for correctness at low cost
-    }
     App.gradLines.forEach(l => l.setMap(null));
     App.gradLines = [];
     if (remaining.length > 1) {
@@ -844,7 +973,6 @@ function drawRouteLines(coveredM) {
             }));
         }
     }
-    drawRouteLines._chunk = chunkIdx;
 }
 function pointAtDistance(m) {
     if (!App.route) return null;
@@ -1489,7 +1617,10 @@ function checkStreetView(info, coveredM) {
     if (!isComplexStep(info.step)) return;
     if (App.svShownForStep === info.idx) return;
     const d = info.distToEndM;
-    if (d > 100 || d < 15) return;
+    /* Spec geofence: the preview opens 50–100 m before the junction
+       (owner tech spec §3) and stays up 3–5 s. Inside 50 m it is too
+       late to be useful, so it never fires there. */
+    if (d > 100 || d < 50) return;
     App.svShownForStep = info.idx;
     const approach = pointAtDistance(Math.max(0, info.step.endM - 25));
     const target = pointAtDistance(Math.min(App.route.totalM, info.step.endM + 40));
@@ -1594,6 +1725,7 @@ function checkArrival(remainM) {
     if (remainM <= 30) {
         App.arrived = true;
         App.navigating = false;
+        setNavIndicator(false);
         triggerArrivalPrompt();
     }
 }
@@ -1636,6 +1768,35 @@ $('drawer-handle').addEventListener('click', () => toggleDrawer(false));
 $('drawer-close').addEventListener('click', () => toggleDrawer(false));
 $('end-trip-btn').addEventListener('click', () => { toggleDrawer(false); triggerArrivalPrompt(); });
 $('api-key-btn').addEventListener('click', () => { toggleDrawer(false); showKeyScreen(); });
+
+/* Route options (Avoid tolls / highways / ferries): drawer toggles that
+   feed computeRoutes' routeModifiers. Changing one while a destination
+   is chosen re-routes at once (requestRoute itself handles the
+   no-GPS-yet and GPS-denied cases); with no destination it just arms
+   the preference for the next route. */
+const ROUTE_PREF_BTNS = { tolls: 'avoid-tolls-btn', highways: 'avoid-highways-btn', ferries: 'avoid-ferries-btn' };
+function renderRoutePrefs() {
+    Object.keys(ROUTE_PREF_BTNS).forEach(name => {
+        const b = $(ROUTE_PREF_BTNS[name]);
+        if (!b) return;
+        const on = !!(App.routePrefs && App.routePrefs[name]);
+        b.setAttribute('aria-pressed', on ? 'true' : 'false');
+        b.className = 'flex-1 py-2 px-3 rounded-xl border text-xs font-medium transition ' + (on
+            ? 'bg-purple-600/60 border-purple-400/60 text-white'
+            : 'bg-white/5 border-white/10 text-gray-300 hover:bg-white/10');
+    });
+}
+function toggleRoutePref(name) {
+    if (!App.routePrefs || !(name in App.routePrefs)) return;
+    App.routePrefs[name] = !App.routePrefs[name];
+    renderRoutePrefs();
+    if (chosenPlace) requestRoute();
+}
+Object.keys(ROUTE_PREF_BTNS).forEach(name => {
+    const b = $(ROUTE_PREF_BTNS[name]);
+    if (b) b.addEventListener('click', () => toggleRoutePref(name));
+});
+renderRoutePrefs();
 
 function renderDrawer() {
     const box = $('route-options');
@@ -1872,7 +2033,7 @@ boot();
 startGps();
 
 /* Exposed for the local test harness (harmless in production) */
-window.__GPS_APP__ = { App, CONFIG, MAP_STYLES, rampColor, haversineM, bearingDeg, signedDeltaDeg, normalizeRoute, currentStepInfo, isComplexStep, secondsTo, renderPills, renderLanes, triggerArrivalPrompt, Dash, setDashcamExpanded, setStatus, requestRoute, projectOnRoute, pointAtDistance, routeBearingAt, updateTurnArrow, toggleEyeLevelView, checkStreetView, hideStreetView, showStreetViewPanel, hideStreetViewPanel, setTurnPreviewOverlays, roadNameFromInstruction, turnDirectionFor, showKeyScreen, hideKeyScreen, getKey, getStoredKey, hasCustomKey, pickRecorderMimeType, extForMimeType, dashExt, GlassCars, glassCarsOnViewChange, startGlassCars, stopGlassCars, updateGlassBoxes };
+window.__GPS_APP__ = { App, CONFIG, MAP_STYLES, rampColor, haversineM, bearingDeg, signedDeltaDeg, normalizeRoute, currentStepInfo, isComplexStep, secondsTo, renderPills, renderLanes, triggerArrivalPrompt, Dash, setDashcamExpanded, setStatus, requestRoute, projectOnRoute, pointAtDistance, routeBearingAt, updateTurnArrow, toggleEyeLevelView, checkStreetView, hideStreetView, showStreetViewPanel, hideStreetViewPanel, setTurnPreviewOverlays, roadNameFromInstruction, turnDirectionFor, showKeyScreen, hideKeyScreen, getKey, getStoredKey, hasCustomKey, pickRecorderMimeType, extForMimeType, dashExt, GlassCars, glassCarsOnViewChange, startGlassCars, stopGlassCars, updateGlassBoxes, setSearchExpanded, setNavIndicator, setStatusSticky, clearStatusHold, toggleRoutePref, renderRoutePrefs };
 </script>
 </body>
 </html>
