@@ -10,24 +10,65 @@
     body { font-family:'Inter',sans-serif; background-color:#050508; color:#fff; overflow:hidden; user-select:none; -webkit-user-select:none; }
     #map { position:absolute; inset:0; z-index:0; background:#050508; }
     #streetview-panel { position:absolute; inset:0; z-index:15; display:none; background:#000; }
-    /* Junction preview presentation: a soft window in the upper-middle of the
-       screen (not dead-center over the turn arrows) whose edges melt into the
-       map via a radial mask fade — a simple smooth blend, no shader work. */
-    #streetview-panel.sv-preview { inset:auto; top:11%; left:5%; right:5%; bottom:auto; height:42%; border-radius:28px; overflow:hidden; -webkit-mask-image:radial-gradient(115% 115% at 50% 50%, #000 55%, transparent 96%); mask-image:radial-gradient(115% 115% at 50% 50%, #000 55%, transparent 96%); }
+    /* Turn preview presentation (owner's reference mockup, 2026-12-11): a
+       chevron card in the upper-middle of the screen — crisp thin white
+       border and an upward V-notch at bottom center where the route bar
+       from the vehicle badge plugs in. The panorama wrapper is clipped
+       to the chevron; a matching SVG stroke (#streetview-border) traces
+       the same outline so the border reads as continuous. This replaces
+       the previous pass's soft radial mask fade FOR THE PREVIEW ONLY —
+       the manual full-screen view is unchanged. */
+    #streetview-panel.sv-preview { inset:auto; top:11%; left:5%; right:5%; bottom:auto; height:42%; overflow:hidden; clip-path:polygon(0% 0%, 100% 0%, 100% 100%, 58% 100%, 50% 84%, 42% 100%, 0% 100%); }
+    /* Preview chrome sharing the card's geometry: #streetview-frame holds
+       the selective-blur and road-perspective overlays, #streetview-border
+       draws the outline stroke. Neither ever takes touches. */
+    #streetview-frame, #streetview-border { position:absolute; top:11%; left:5%; right:5%; height:42%; z-index:16; display:none; pointer-events:none; }
+    /* Selective sharpness: the NON-turn half of the panorama is blurred
+       and the mask fades the blur out toward the middle, so the turn
+       side stays crisp. The element spans the whole card and is itself
+       clipped to the chevron, notch included. */
+    #sv-blur { position:absolute; inset:0; display:none; clip-path:polygon(0% 0%, 100% 0%, 100% 100%, 58% 100%, 50% 84%, 42% 100%, 0% 100%); backdrop-filter:blur(6px) brightness(.94) saturate(.9); -webkit-backdrop-filter:blur(6px) brightness(.94) saturate(.9); }
+    #sv-blur.blur-left { -webkit-mask-image:linear-gradient(to right, #000 40%, transparent 68%); mask-image:linear-gradient(to right, #000 40%, transparent 68%); }
+    #sv-blur.blur-right { -webkit-mask-image:linear-gradient(to left, #000 40%, transparent 68%); mask-image:linear-gradient(to left, #000 40%, transparent 68%); }
+    /* Road-perspective overlays: a neon-green bent turn arrow + the
+       turn's street name, laid "flat" on the road by a perspective
+       plane. These are DOM overlays ABOVE the panorama — a Google
+       embed cannot be drawn inside — angled to read as road paint. */
+    #sv-road { position:absolute; left:50%; bottom:19%; width:74%; transform:translateX(-50%); display:none; }
+    #sv-road-inner { display:flex; flex-direction:column; align-items:center; transform:perspective(360px) rotateX(58deg); transform-origin:50% 100%; }
+    #sv-road-arrow { filter:drop-shadow(0 0 6px rgba(34,255,120,.55)); }
+    #sv-road-name { margin-top:2px; font-size:15px; font-weight:700; letter-spacing:.05em; color:#f3f4f6; text-shadow:0 1px 3px rgba(0,0,0,.95), 0 0 8px rgba(0,0,0,.55), -1px 0 0 rgba(0,0,0,.35), 1px 0 0 rgba(0,0,0,.35); white-space:nowrap; }
+    /* Vehicle badge + glowing route bar (turn preview only): the bar
+       rises from the badge into the notch vertex — the vertex sits at
+       card top 11% + 84% of the card's 42% height = 46.28% of screen
+       height — and the badge hangs just below the card's bottom edge. */
+    #streetview-connector { position:absolute; left:50%; transform:translateX(-50%); top:calc(46.28vh - 2px); z-index:16; display:none; flex-direction:column; align-items:center; pointer-events:none; }
+    #sv-route-bar { width:11px; height:calc(6.72vh + 12px); background:linear-gradient(to top, #2563eb, #93c5fd); border-radius:0 0 9999px 9999px; box-shadow:0 0 12px rgba(96,165,250,.85), 0 0 3px rgba(147,197,253,.9); }
+    #sv-vehicle-badge { width:46px; height:46px; margin-top:-2px; border-radius:9999px; background:radial-gradient(circle at 50% 35%, #2a1a47, #150c26); border:2px solid rgba(255,255,255,.85); box-shadow:0 4px 14px rgba(0,0,0,.5); display:flex; align-items:center; justify-content:center; }
     #streetview-label { position:absolute; top:12px; left:50%; transform:translateX(-50%); z-index:16; display:none; }
-    /* Small directional arrow inside the eye-level view: shows the general
-       direction of the upcoming turn/exit. Centered in the preview window
-       (32% ≈ its middle) or in the full-screen view (50%). */
+    /* Small directional arrow inside the manual eye-level view: shows the
+       general direction of the upcoming turn/exit. (The automatic turn
+       preview has its own road-perspective arrow — see #sv-road.) */
     #streetview-arrow { position:absolute; left:50%; top:50%; transform:translate(-50%,-50%); z-index:16; display:none; pointer-events:none; }
-    #streetview-arrow.sv-arrow-preview { top:32%; }
     #streetview-arrow-icon { transition:transform .2s linear; }
     /* Glass cars overlay (2-D overhead view only): transparent canvas over
        the map, under every HUD element; rear-camera detections drawn as
        frosted-glass vehicle shapes. Never intercepts touches. */
     #glass-cars-canvas { position:absolute; inset:0; z-index:5; display:none; pointer-events:none; }
-    /* Dashcam expanded view: one class toggle — bigger, lifted a touch.
-       The card is bottom-anchored, so growing it raises it up the screen. */
-    #dashcam-card.dashcam-expanded { width:min(62vw,15rem); height:min(62vw,15rem); margin-bottom:.75rem; }
+    /* Dashcam expanded view (owner 2026-12-11, revised): a medium window
+       slightly above screen center — no longer bottom-anchored growth —
+       with a back arrow floating just above it. One class toggle. */
+    #dashcam-card.dashcam-expanded {
+        position:fixed; left:50%; top:40%; transform:translate(-50%,-50%);
+        width:min(74vw,21rem); height:min(74vw,21rem);
+        margin:0; z-index:25;
+        box-shadow:0 18px 50px rgba(0,0,0,.55);
+    }
+    #dashcam-back-btn {
+        position:fixed; left:50%; z-index:26;
+        top:calc(40% - min(37vw,10.5rem) - 3.3rem);
+        transform:translateX(-50%);
+    }
     .glass-card { background:rgba(26,20,39,.65); backdrop-filter:blur(16px); -webkit-backdrop-filter:blur(16px); border:1px solid rgba(168,85,247,.2); box-shadow:0 8px 32px 0 rgba(0,0,0,.37); }
     .glass-card-hover:hover { background:rgba(35,27,54,.8); border-color:rgba(168,85,247,.4); }
     .right-pill { background:rgba(24,18,38,.72); backdrop-filter:blur(18px); -webkit-backdrop-filter:blur(18px); border-top-left-radius:9999px; border-bottom-left-radius:9999px; border-top-right-radius:0; border-bottom-right-radius:0; border-right:none; box-shadow:-6px 8px 24px rgba(0,0,0,.45); transition:all .25s cubic-bezier(.4,0,.2,1); }
@@ -59,6 +100,36 @@
 <div id="streetview-arrow">
     <div class="glass-card rounded-full w-11 h-11 flex items-center justify-center">
         <svg id="streetview-arrow-icon" class="w-5 h-5 text-emerald-300" fill="none" stroke="currentColor" stroke-width="2.75" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M5 10l7-7m0 0l7 7m-7-7v18"></path></svg>
+    </div>
+</div>
+
+<!-- TURN PREVIEW CHROME (automatic junction preview only, owner's mockup
+     2026-12-11): the chevron border stroke, the selective-blur + road-
+     perspective arrow/name overlays inside the card, and the vehicle
+     badge whose glowing route bar plugs into the card's V-notch. All of
+     it sits ABOVE the Google panorama — the embed cannot be drawn
+     inside — and none of it ever takes touches. -->
+<div id="streetview-frame">
+    <div id="sv-blur"></div>
+    <div id="sv-road">
+        <div id="sv-road-inner">
+            <svg id="sv-road-arrow" width="120" height="86" viewBox="0 0 120 90" fill="none" aria-hidden="true">
+                <path id="sv-road-arrow-bent" d="M60 84 L60 46 Q60 32 74 32 L100 32" stroke="rgba(34,255,120,.85)" stroke-width="11" stroke-linecap="round"></path>
+                <path id="sv-road-arrow-bent-head" d="M118 32 L100 21 L100 43 Z" fill="rgba(34,255,120,.85)"></path>
+                <path id="sv-road-arrow-straight" d="M60 84 L60 24" stroke="rgba(34,255,120,.85)" stroke-width="11" stroke-linecap="round" style="display:none"></path>
+                <path id="sv-road-arrow-straight-head" d="M60 4 L48 24 L72 24 Z" fill="rgba(34,255,120,.85)" style="display:none"></path>
+            </svg>
+            <div id="sv-road-name"></div>
+        </div>
+    </div>
+</div>
+<svg id="streetview-border" viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true">
+    <polygon points="0,0 100,0 100,100 58,100 50,84 42,100 0,100" fill="none" stroke="rgba(255,255,255,.92)" stroke-width="1.75" stroke-linejoin="round" vector-effect="non-scaling-stroke"></polygon>
+</svg>
+<div id="streetview-connector">
+    <div id="sv-route-bar"></div>
+    <div id="sv-vehicle-badge">
+        <svg class="w-6 h-6" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2.5 L19 21 L12 16.8 L5 21 Z" fill="#3b82f6" stroke="#fff" stroke-width="1.4" stroke-linejoin="round"></path></svg>
     </div>
 </div>
 
@@ -102,7 +173,10 @@
 
 <!-- BOTTOM-RIGHT DASHCAM MODULE -->
 <div class="fixed bottom-20 right-3 z-20 flex flex-col items-end gap-1.5">
-    <div id="dashcam-card" title="Tap to open the Dashcam • Tap the open view while recording to save a clip • Tap anywhere else to shrink it back" class="dashcam-glass w-24 h-24 rounded-2xl overflow-hidden relative flex items-center justify-center cursor-pointer select-none group">
+    <button id="dashcam-back-btn" aria-label="Back — shrink the dashcam" class="hidden dashcam-glass w-10 h-10 rounded-full items-center justify-center text-white cursor-pointer">
+        <svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="2.5" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M15 19l-7-7 7-7"></path></svg>
+    </button>
+    <div id="dashcam-card" title="Tap to enlarge the Dashcam • Double-tap to save a clip • Tap anywhere else to shrink it back" class="dashcam-glass w-24 h-24 rounded-2xl overflow-hidden relative flex items-center justify-center cursor-pointer select-none group">
         <div id="dashcam-idle" class="flex flex-col items-center justify-center text-white/75 group-hover:text-white transition-colors">
             <svg class="w-8 h-8 stroke-[1.6]" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M15 10l4.553-2.276A1 1 0 0121 8.618v6.764a1 1 0 01-1.447.894L15 14M5 18h8a2 2 0 002-2V8a2 2 0 00-2-2H5a2 2 0 00-2 2v8a2 2 0 002 2z"></path></svg>
             <span class="text-[8px] mt-1 text-white/60 font-medium">DASHCAM</span>
@@ -118,7 +192,7 @@
                 <span id="dashcam-timer" class="text-[8px] font-mono text-gray-200 tabular-nums">00:00</span>
             </div>
             <div class="absolute bottom-1 inset-x-1 text-center">
-                <span class="px-1.5 py-0.5 rounded bg-black/50 text-[8px] text-white/80 font-medium backdrop-blur-sm">Tap to Save Clip</span>
+                <span class="px-1.5 py-0.5 rounded bg-black/50 text-[8px] text-white/80 font-medium backdrop-blur-sm">Double-tap to Save Clip</span>
             </div>
         </div>
     </div>
@@ -223,11 +297,12 @@ const App = {
     watchId: null,
     routes: [], activeRouteIdx: 0, route: null, // normalized active route
     passedLine: null, gradLines: [], carMarker: null, destMarker: null, destCircle: null,
-    svArrowDeg: null,
+    svArrowDeg: null, svPreviewDir: null,
     speedLimitMph: null, lastLimitFetch: 0, lastLimitPos: null,
     trafficDelayMin: 0,
     svShownForStep: -1, svTimer: null, navigating: false,
     mapsRequested: false,
+    gpsDenied: false, pendingRoute: false, statusHold: false,
     svManual: false, svManualPos: null,
     turnArrowDeg: null, turnArrowStep: -1,
     arrived: false,
@@ -243,9 +318,19 @@ function showMsg(text, ms) {
     if (ms !== 0) showMsg._t = setTimeout(() => t.classList.add('hidden'), ms || 3200);
 }
 function setStatus(text, color) {
+    if (App.statusHold) return; // a sticky message (routing failure, GPS denied) stays until the next action
     $('status-text').textContent = text;
     $('status-dot').className = 'w-2 h-2 rounded-full ' + (color || 'bg-emerald-400');
 }
+/* Sticky status: stays on the pill until the next real action (a new route
+   request, a GPS fix after a denial, an auth failure) clears it — routine
+   updates must not paint over a failure the driver needs time to read. */
+function setStatusSticky(text, color) {
+    App.statusHold = true;
+    $('status-text').textContent = text;
+    $('status-dot').className = 'w-2 h-2 rounded-full ' + (color || 'bg-rose-500');
+}
+function clearStatusHold() { App.statusHold = false; }
 function fmtClock(date) {
     let h = date.getHours(), m = date.getMinutes();
     const ap = h >= 12 ? 'PM' : 'AM'; h = h % 12 || 12;
@@ -369,6 +454,7 @@ function loadMapsApi() {
     setStatus('Loading map…', 'bg-amber-400 animate-pulse');
     window.__gpsInit = initMap;
     window.gm_authFailure = () => {
+        clearStatusHold();
         setStatus('API key rejected by Google', 'bg-rose-500');
         showKeyScreen({ message: 'Google rejected this key — paste the key again with the copy button, don\'t type it.' });
     };
@@ -408,6 +494,9 @@ function initMap() {
     setStatus(App.hasGps ? 'GPS live' : 'Waiting for GPS…', App.hasGps ? 'bg-emerald-400' : 'bg-amber-400 animate-pulse');
     if (App.pos) updateCarMarker();
     glassCarsOnViewChange(true); // the app boots into the 2-D overhead view
+    /* a destination picked before the first GPS fix (and before the map
+       existed) fires its route now that both are available */
+    if (App.pendingRoute && App.pos) { App.pendingRoute = false; requestRoute(); }
 }
 
 /* ============================================================
@@ -535,8 +624,22 @@ $('route-btn').addEventListener('click', () => {
 function requestRoute() {
     if (!chosenPlace) { showMsg('Choose a destination first.'); return; }
     if (!App.map) { showMsg('Map is still loading — try again in a moment.'); return; }
-    const origin = App.pos ? { lat: App.pos.lat, lng: App.pos.lng } : App.map.getCenter();
-    const originVal = (origin && origin.lat !== undefined) ? { lat: origin.lat, lng: origin.lng } : { lat: origin.lat(), lng: origin.lng() };
+    clearStatusHold(); // a fresh request is the next action: any sticky message goes
+    if (App.gpsDenied) {
+        // No route without a GPS origin — say so plainly, never "Routing failed".
+        setStatusSticky('Location permission denied', 'bg-rose-500');
+        showMsg('Location permission denied — allow location to navigate.', 6000);
+        return;
+    }
+    if (!App.pos) {
+        // Never route from a guessed origin (the map center is NOT the driver):
+        // hold the destination and fire automatically on the first GPS fix.
+        App.pendingRoute = true;
+        setStatusSticky('Waiting for GPS…', 'bg-amber-400 animate-pulse');
+        showMsg('Waiting for GPS — routing starts as soon as your position is found.', 5000);
+        return;
+    }
+    const originVal = { lat: App.pos.lat, lng: App.pos.lng };
     setStatus('Routing…', 'bg-amber-400 animate-pulse');
     computeRoutes(originVal, { lat: chosenPlace.lat, lng: chosenPlace.lng })
         .then(json => {
@@ -545,6 +648,7 @@ function requestRoute() {
                 showMsg('No driving route found to that destination.');
                 return;
             }
+            App.pendingRoute = false;
             App.routes = json.routes.map(normalizeRoute);
             App.activeRouteIdx = 0;
             App.arrived = false;
@@ -557,8 +661,12 @@ function requestRoute() {
             fetchSpeedLimit(true);
         })
         .catch(err => {
-            setStatus('Routing failed', 'bg-rose-500');
-            showMsg('Routing failed — ' + (err && err.message ? err.message : 'check your connection and that the Routes API is enabled.'), 6000);
+            /* Diagnose, don't hide: the pill and the toast carry the real
+               reason (HTTP status + the API's own message) and the pill is
+               sticky, so a routine status update can't paint over it. */
+            const reason = (err && err.message) ? err.message : 'check your connection and that the Routes API is enabled.';
+            setStatusSticky('Routing failed: ' + reason, 'bg-rose-500');
+            showMsg('Routing failed — ' + reason, 8000);
         });
 }
 
@@ -595,7 +703,10 @@ function computeRoutes(origin, dest) {
         headers: apiHeaders({ 'Content-Type': 'application/json', 'X-Goog-FieldMask': ROUTES_FIELD_MASK }),
         body: JSON.stringify(body),
     }).then(r => r.json().catch(() => ({})).then(j => {
-        if (!r.ok) throw new Error((j.error && j.error.message) || ('Routes API HTTP ' + r.status));
+        if (!r.ok) {
+            const apiMsg = (j.error && (j.error.message || j.error.status)) || '';
+            throw new Error('HTTP ' + r.status + (apiMsg ? ' — ' + apiMsg : ''));
+        }
         return j;
     }));
 }
@@ -771,10 +882,20 @@ function startGps() {
     App.watchId = navigator.geolocation.watchPosition(onPosition, onGpsError, { enableHighAccuracy: true, maximumAge: 1000, timeout: 20000 });
 }
 function onGpsError(err) {
+    if (err.code === 1) {
+        // Denied is a state, not a routing failure: name it plainly, keep it
+        // on the pill, and remember it so route requests answer the same way.
+        App.gpsDenied = true;
+        setStatusSticky('Location permission denied', 'bg-rose-500');
+        showMsg('Location permission denied — allow location to navigate.', 6000);
+        return;
+    }
     setStatus('GPS unavailable', 'bg-rose-500');
-    showMsg(err.code === 1 ? 'Location permission denied — allow location to navigate.' : 'GPS signal unavailable right now.', 5000);
+    showMsg('GPS signal unavailable right now.', 5000);
 }
 function onPosition(p) {
+    /* a real fix proves GPS works: any denial state and sticky message go */
+    if (App.gpsDenied || !App.hasGps) { App.gpsDenied = false; clearStatusHold(); }
     const lat = p.coords.latitude, lng = p.coords.longitude;
     const newPos = { lat, lng };
     if (p.coords.heading != null && !isNaN(p.coords.heading)) {
@@ -796,6 +917,8 @@ function onPosition(p) {
     if (App.route) updateNav();
     updateManualStreetView();
     maybeFetchSpeedLimit();
+    /* destination picked before this fix: route now, from the real position */
+    if (App.pendingRoute && App.map) { App.pendingRoute = false; requestRoute(); }
 }
 function updateCarMarker() {
     if (!App.carMarker || !App.pos) return;
@@ -998,10 +1121,12 @@ function updatePrecisionArrow(info, coveredM) {
 }
 
 /* ---------- Street View panel show/hide (shared by auto + manual) ----------
-   Two presentations, kept simple (owner, 2026-12-11): 'preview' (the
-   automatic junction view) is a soft-faded window in the upper-middle of
-   the screen; 'full' (the manual car-arrow view) is the full screen, as
-   before. A small directional arrow sits inside either presentation. */
+   Two presentations: 'preview' (the automatic turn view) is the owner's
+   chevron card in the upper-middle of the screen (2026-12-11 mockup —
+   thin white border, V-notch, vehicle badge + route bar, selective
+   blur, road-perspective arrow/name overlays); 'full' (the manual
+   car-arrow view) is the full screen, as before, with the small
+   directional arrow inside it. */
 function setSvLabel(text) { const el = $('streetview-label-text'); if (el) el.textContent = text; }
 function nudgePanoramaResize() {
     try {
@@ -1022,12 +1147,79 @@ function hideSvArrow() {
     const w = $('streetview-arrow');
     if (w) w.style.display = 'none';
 }
+/* ---------- Turn preview overlays (owner's mockup, 2026-12-11) ----------
+   Everything in this block is a DOM/CSS overlay ABOVE the panorama —
+   the Google embed cannot be drawn inside, so the "road paint" arrow
+   and street name are perspective-styled (CSS 3-D plane) to read as
+   lying on the road, and the selective blur is a backdrop-filter over
+   the non-turn half. Real parts: the chevron clip, the border stroke,
+   the badge + route bar, and all show/hide wiring. */
+/* The road being turned onto, from the step's own instruction text
+   ("Turn left onto Test Ave" -> "Test Ave"). Nothing is invented: an
+   instruction without a road name yields '' and no name is shown. */
+function roadNameFromInstruction(ins) {
+    if (!ins) return '';
+    const m = String(ins).match(/\bonto\s+(.+)$/i) || String(ins).match(/\bon\s+(.+)$/i) || String(ins).match(/\bvia\s+(.+)$/i);
+    if (!m) return '';
+    let name = m[1].replace(/\s+(toward|towards)\s+.+$/i, '').replace(/\s+to\s+(stay|remain|continue)\b.*$/i, '').trim().replace(/[.\s]+$/, '');
+    if (/^(the\s+)?(right|left)$/i.test(name)) return ''; // "take the ramp on the right" names no road
+    return name;
+}
+/* Which way the preview's turn goes: the maneuver first, the signed
+   in-vs-exit angle as a fallback, else straight ahead. */
+function turnDirectionFor(step, deg) {
+    const m = (step && step.maneuver) || '';
+    if (/uturn/.test(m)) return 'left';
+    if (/left/.test(m)) return 'left';
+    if (/right/.test(m)) return 'right';
+    if (deg != null && !isNaN(deg)) { if (deg > 12) return 'right'; if (deg < -12) return 'left'; }
+    return 'straight';
+}
+function setTurnPreviewOverlays(step, deg) {
+    const dir = turnDirectionFor(step, deg);
+    App.svPreviewDir = dir;
+    /* selective blur: the side AWAY from the turn fades out */
+    const blur = $('sv-blur');
+    blur.classList.remove('blur-left', 'blur-right');
+    if (dir === 'right') { blur.classList.add('blur-left'); blur.style.display = 'block'; }
+    else if (dir === 'left') { blur.classList.add('blur-right'); blur.style.display = 'block'; }
+    else blur.style.display = 'none';
+    /* road-perspective green arrow: bent toward the turn (mirrored for
+       left), straight for continue */
+    $('sv-road').style.display = 'block';
+    const bent = dir !== 'straight';
+    $('sv-road-arrow-bent').style.display = bent ? '' : 'none';
+    $('sv-road-arrow-bent-head').style.display = bent ? '' : 'none';
+    $('sv-road-arrow-straight').style.display = bent ? 'none' : '';
+    $('sv-road-arrow-straight-head').style.display = bent ? 'none' : '';
+    $('sv-road-arrow').style.transform = dir === 'left' ? 'scaleX(-1)' : '';
+    /* the street name lying on the road under the arrow */
+    const name = roadNameFromInstruction(step && step.instruction);
+    const nameEl = $('sv-road-name');
+    nameEl.textContent = name;
+    nameEl.style.display = name ? 'block' : 'none';
+}
+function resetTurnPreviewOverlays() {
+    App.svPreviewDir = null;
+    const blur = $('sv-blur');
+    blur.style.display = 'none';
+    blur.classList.remove('blur-left', 'blur-right');
+    $('sv-road').style.display = 'none';
+}
+/* The preview chrome (frame, border stroke, badge + bar) exists only
+   while the chevron card is up. */
+function setTurnPreviewChrome(on) {
+    $('streetview-frame').style.display = on ? 'block' : 'none';
+    $('streetview-border').style.display = on ? 'block' : 'none';
+    $('streetview-connector').style.display = on ? 'flex' : 'none';
+    if (!on) resetTurnPreviewOverlays();
+}
 function showStreetViewPanel(mode) {
     glassCarsOnViewChange(false); // eye-level view is active: glass cars hide + stop
     const panel = $('streetview-panel');
     const isPreview = mode === 'preview';
     panel.classList.toggle('sv-preview', isPreview);
-    $('streetview-arrow').classList.toggle('sv-arrow-preview', isPreview);
+    setTurnPreviewChrome(isPreview);
     panel.style.display = 'block';
     $('streetview-label').style.display = 'block';
     if (App.panorama) App.panorama.setVisible(true);
@@ -1038,6 +1230,7 @@ function hideStreetViewPanel() {
     const panel = $('streetview-panel');
     panel.style.display = 'none';
     panel.classList.remove('sv-preview');
+    setTurnPreviewChrome(false);
     $('streetview-label').style.display = 'none';
     hideSvArrow();
     glassCarsOnViewChange(true); // back on the overhead map: glass cars may restart
@@ -1309,11 +1502,14 @@ function checkStreetView(info, coveredM) {
         App.panorama.setPov({ heading, pitch: 0 });
         setSvLabel('Junction ahead — eye-level view');
         showStreetViewPanel('preview');
-        /* Small arrow inside the preview: the general turn direction at this
-           junction = how far the exit path bends away from the way in. */
+        /* Preview overlays (owner's mockup): the turn's direction = how far
+           the exit path bends away from the way in; it drives the selective
+           blur side and the road-perspective arrow, and the step itself
+           names the road being turned onto. */
         const inPt = pointAtDistance(Math.max(0, info.step.endM - 55));
         const inBearing = inPt ? bearingDeg(inPt, approach) : heading;
-        showSvArrow(signedDeltaDeg(inBearing, heading));
+        App.svArrowDeg = signedDeltaDeg(inBearing, heading);
+        setTurnPreviewOverlays(info.step, App.svArrowDeg);
         App.svTimer = setTimeout(hideStreetView, 4000); // 3–5s per spec
     });
 }
@@ -1506,26 +1702,47 @@ const dashcamIdle = $('dashcam-idle'), dashcamActive = $('dashcam-active'),
       dashcamVideo = $('dashcam-video'), fallbackCanvas = $('dashcam-fallback-canvas'),
       dashcamTimer = $('dashcam-timer'), midRightToast = $('mid-right-saved-toast');
 
-$('dashcam-card').addEventListener('click', handleDashcamTap);
-/* Expand/collapse (owner, 2026-12-11) — one simple class toggle, nothing
-   more: tap the small window and it opens larger, a bit higher up; tap
-   anywhere outside it and it shrinks back. Recording is untouched by the
-   toggle, and the drawer / arrival modal / back controls all sit at
-   higher z-indexes, so they keep working above the expanded view. */
+/* Tap controls (owner 2026-12-11, revised): a SINGLE tap only opens the
+   dashcam up (starting it first if needed) — it never saves. A DOUBLE tap
+   saves the clip right away. A short tap-timer tells the two apart, and
+   nothing here touches the recording/save internals. */
+let dashTapTimer = null, dashTapCount = 0;
+$('dashcam-card').addEventListener('click', () => {
+    dashTapCount++;
+    if (dashTapCount >= 2) {
+        clearTimeout(dashTapTimer); dashTapTimer = null; dashTapCount = 0;
+        handleDashcamDoubleTap();
+        return;
+    }
+    dashTapTimer = setTimeout(() => { dashTapTimer = null; dashTapCount = 0; handleDashcamSingleTap(); }, 280);
+});
+$('dashcam-back-btn').addEventListener('click', () => setDashcamExpanded(false));
+async function handleDashcamSingleTap() {
+    if (!Dash.recording) { await startDashcam(); setDashcamExpanded(true); }
+    else if (!Dash.expanded) setDashcamExpanded(true);
+    /* already open: a single tap does nothing — double-tap is the save */
+}
+function handleDashcamDoubleTap() {
+    if (Dash.recording) saveMidDriveClip();
+    else handleDashcamSingleTap(); // idle dashcam: a double tap just opens it
+}
+/* Expand/collapse (owner, 2026-12-11, revised) — one class toggle: the card
+   becomes a medium window slightly above screen center, with the back arrow
+   floating above it. Tapping anywhere outside it (or the back arrow) shrinks
+   it back. Recording is untouched by the toggle, and the drawer / arrival
+   modal / key screen all sit at higher z-indexes, so they keep working
+   above the expanded view. */
 function setDashcamExpanded(on) {
     Dash.expanded = !!on;
     $('dashcam-card').classList.toggle('dashcam-expanded', Dash.expanded);
+    const back = $('dashcam-back-btn');
+    if (back) { back.classList.toggle('hidden', !Dash.expanded); back.classList.toggle('flex', Dash.expanded); }
 }
 document.addEventListener('click', (e) => {
     if (!Dash.expanded) return;
     const card = $('dashcam-card');
     if (card && !card.contains(e.target)) setDashcamExpanded(false);
 });
-async function handleDashcamTap() {
-    if (!Dash.recording) { await startDashcam(); setDashcamExpanded(true); }
-    else if (!Dash.expanded) setDashcamExpanded(true);
-    else saveMidDriveClip();
-}
 async function startDashcam() {
     Dash.recording = true; Dash.seconds = 0; Dash.chunks = [];
     dashcamTimer.textContent = '00:00';
@@ -1594,7 +1811,7 @@ function saveMidDriveClip() {
     if (Dash.chunks.length) {
         downloadChunks(Dash.chunks.slice(), 'Dashcam_Clip_' + Dash.clips + '_' + new Date().toISOString().slice(0, 10) + '.' + dashExt());
     } else {
-        showMsg('Camera preview only — no recording to save (camera was blocked).');
+        showMsg(Dash.stream ? 'No clip yet — the recording just started, double-tap again in a moment.' : 'Camera preview only — no recording to save (camera was blocked).');
         return;
     }
     midRightToast.classList.remove('opacity-0', 'translate-x-6');
@@ -1655,7 +1872,7 @@ boot();
 startGps();
 
 /* Exposed for the local test harness (harmless in production) */
-window.__GPS_APP__ = { App, CONFIG, MAP_STYLES, rampColor, haversineM, bearingDeg, signedDeltaDeg, normalizeRoute, currentStepInfo, isComplexStep, secondsTo, renderPills, renderLanes, triggerArrivalPrompt, Dash, setDashcamExpanded, projectOnRoute, pointAtDistance, routeBearingAt, updateTurnArrow, toggleEyeLevelView, checkStreetView, hideStreetView, showKeyScreen, hideKeyScreen, getKey, getStoredKey, hasCustomKey, pickRecorderMimeType, extForMimeType, dashExt, GlassCars, glassCarsOnViewChange, startGlassCars, stopGlassCars, updateGlassBoxes };
+window.__GPS_APP__ = { App, CONFIG, MAP_STYLES, rampColor, haversineM, bearingDeg, signedDeltaDeg, normalizeRoute, currentStepInfo, isComplexStep, secondsTo, renderPills, renderLanes, triggerArrivalPrompt, Dash, setDashcamExpanded, setStatus, requestRoute, projectOnRoute, pointAtDistance, routeBearingAt, updateTurnArrow, toggleEyeLevelView, checkStreetView, hideStreetView, showStreetViewPanel, hideStreetViewPanel, setTurnPreviewOverlays, roadNameFromInstruction, turnDirectionFor, showKeyScreen, hideKeyScreen, getKey, getStoredKey, hasCustomKey, pickRecorderMimeType, extForMimeType, dashExt, GlassCars, glassCarsOnViewChange, startGlassCars, stopGlassCars, updateGlassBoxes };
 </script>
 </body>
 </html>
