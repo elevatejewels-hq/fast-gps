@@ -22,6 +22,7 @@
     .pill-circle { width:38px; height:38px; border-radius:9999px; display:flex; align-items:center; justify-content:center; flex-shrink:0; }
     #precision-arrow-wrap { transition:opacity .3s; }
     #precision-arrow { transition:transform .2s linear; }
+    #turn-pill-arrow { transition:transform .2s linear; }
     .pac-container { z-index:60 !important; border-radius:14px; overflow:hidden; font-family:'Inter',sans-serif; }
 </style>
 </head>
@@ -33,7 +34,7 @@
 <!-- STREET VIEW PANORAMA (complex-junction preview, spec §3) -->
 <div id="streetview-panel"></div>
 <div id="streetview-label">
-    <div class="glass-card rounded-full px-3 py-1 text-[11px] font-semibold text-purple-200">Junction ahead — eye-level view</div>
+    <div id="streetview-label-text" class="glass-card rounded-full px-3 py-1 text-[11px] font-semibold text-purple-200">Junction ahead — eye-level view</div>
 </div>
 
 <!-- TOP SEARCH BAR -->
@@ -192,6 +193,8 @@ const App = {
     speedLimitMph: null, lastLimitFetch: 0, lastLimitPos: null,
     trafficDelayMin: 0,
     svShownForStep: -1, svTimer: null, navigating: false,
+    svManual: false, svManualPos: null,
+    turnArrowDeg: null, turnArrowStep: -1,
     arrived: false,
     rerouteAt: 0,
 };
@@ -227,6 +230,12 @@ function bearingDeg(a, b) {
     const y = Math.sin(toRad(b.lng - a.lng)) * Math.cos(toRad(b.lat));
     const x = Math.cos(toRad(a.lat)) * Math.sin(toRad(b.lat)) - Math.sin(toRad(a.lat)) * Math.cos(toRad(b.lat)) * Math.cos(toRad(b.lng - a.lng));
     return (Math.atan2(y, x) * 180 / Math.PI + 360) % 360;
+}
+/* Shortest signed angle from one heading to another, in [-180, 180].
+   Positive = target is clockwise (to the right) of `from`. Wrap-safe:
+   signedDeltaDeg(350, 10) is +20, not -340. */
+function signedDeltaDeg(from, to) {
+    return ((to - from + 540) % 360) - 180;
 }
 /* maroon #800020 -> crimson #E63946 -> blue #2563EB (spec §2) */
 const RAMP = [[128, 0, 32], [230, 57, 70], [37, 99, 235]];
@@ -308,6 +317,7 @@ function initMap() {
     });
     App.carMarker = new google.maps.Marker({
         map: App.map, position: start, zIndex: 50,
+        title: 'Tap for eye-level Street View', cursor: 'pointer',
         icon: {
             path: 'M 0,-16 L 10,14 L 0,6 L -10,14 Z',
             fillColor: '#ffffff', fillOpacity: 1, strokeColor: '#2563EB', strokeWeight: 2,
@@ -315,6 +325,8 @@ function initMap() {
             anchor: (google.maps.Point ? new google.maps.Point(0, 0) : undefined),
         },
     });
+    /* Tap the car arrow: toggle the manual eye-level Street View (see below) */
+    if (App.carMarker.addListener) App.carMarker.addListener('click', toggleEyeLevelView);
     setupAutocomplete();
     setStatus(App.hasGps ? 'GPS live' : 'Waiting for GPS…', App.hasGps ? 'bg-emerald-400' : 'bg-amber-400 animate-pulse');
     if (App.pos) updateCarMarker();
@@ -584,6 +596,7 @@ function applyRoute(idx) {
     App.activeRouteIdx = idx;
     App.route = App.routes[idx];
     App.trafficDelayMin = App.route.delayMin;
+    App.turnArrowDeg = null; App.turnArrowStep = -1; // new route: re-seed the live turn arrow
     clearRouteLines();
     drawRouteLines(0);
     if (App.destMarker) App.destMarker.setMap(null);
@@ -697,6 +710,7 @@ function onPosition(p) {
     if (!App.hasGps) { App.hasGps = true; setStatus(App.map ? 'GPS live' : 'GPS live — loading map', 'bg-emerald-400'); if (App.map) App.map.setCenter(newPos); }
     updateCarMarker();
     if (App.route) updateNav();
+    updateManualStreetView();
     maybeFetchSpeedLimit();
 }
 function updateCarMarker() {
@@ -762,6 +776,7 @@ function updateNav() {
     const info = currentStepInfo(coveredM);
     renderLanes(info.step);
     renderPills(info, coveredM);
+    updateTurnArrow(info);
     updatePrecisionArrow(info, coveredM);
     checkStreetView(info, coveredM);
     checkArrival(remainM);
@@ -784,8 +799,8 @@ function renderLanes(step) {
 }
 
 /* ---------- right-docked pills: real state machine ---------- */
-function arrowSvg(rot, colorCls) {
-    return '<svg class="w-4 h-4 ' + colorCls + '" style="transform:rotate(' + rot + 'deg)" fill="none" stroke="currentColor" stroke-width="2.75" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M5 10l7-7m0 0l7 7m-7-7v18"></path></svg>';
+function arrowSvg(rot, colorCls, id) {
+    return '<svg ' + (id ? 'id="' + id + '" ' : '') + 'class="w-4 h-4 ' + colorCls + '" style="transform:rotate(' + rot + 'deg)" fill="none" stroke="currentColor" stroke-width="2.75" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M5 10l7-7m0 0l7 7m-7-7v18"></path></svg>';
 }
 function maneuverRot(m) {
     if (!m) return 0;
@@ -811,8 +826,12 @@ function renderPills(info, coveredM) {
         const secs = secondsTo(info.distToEndM);
         const big = secs != null ? secs : Math.round(info.distToEndM);
         const unit = secs != null ? '' : '<span class="text-[9px] text-emerald-300/70 ml-0.5">m</span>';
+        /* Live rotating arrow: App.turnArrowDeg is eased toward the real
+           heading-vs-turn angle on every GPS fix (updateTurnArrow). Until
+           the first live fix seeds it, fall back to the maneuver's angle. */
+        const turnRot = App.turnArrowDeg != null ? Math.round(App.turnArrowDeg) : maneuverRot(step.maneuver);
         pills.push('<div class="right-pill border border-emerald-500/45 py-1.5 pl-2 pr-4 flex items-center gap-3">' +
-            '<div class="pill-circle bg-emerald-500/20 border border-emerald-400/60 shadow-[0_0_10px_rgba(16,185,129,0.25)]">' + arrowSvg(maneuverRot(step.maneuver), 'text-emerald-400') + '</div>' +
+            '<div class="pill-circle bg-emerald-500/20 border border-emerald-400/60 shadow-[0_0_10px_rgba(16,185,129,0.25)]">' + arrowSvg(turnRot, 'text-emerald-400', 'turn-pill-arrow') + '</div>' +
             '<span class="text-lg font-bold text-emerald-400 tabular-nums tracking-tight">' + big + unit + '</span></div>');
         // red "avoid" pill: the step after next is a different branch/exit close behind this turn
         const after = App.route.steps[info.idx + 1];
@@ -841,6 +860,42 @@ function renderPills(info, coveredM) {
     stack.innerHTML = pills.join('');
 }
 
+/* ---------- live rotating turn arrow ----------
+   The turn pill's arrow shows the signed angle between the vehicle's GPS
+   heading and the bearing of the road AFTER the upcoming turn: a right
+   turn ahead starts angled right and eases to 0° (straight) as the
+   vehicle completes the turn and aligns with the new segment. The angle
+   is eased on every GPS fix (factor 0.35, wrap-safe) so GPS heading
+   noise doesn't make it jitter. The pill's number is untouched — it
+   stays the live seconds/metres value renderPills already computes. */
+function routeBearingAt(m) {
+    if (!App.route) return App.heading;
+    const total = App.route.totalM;
+    const here = pointAtDistance(Math.max(0, Math.min(total, m)));
+    const ahead = pointAtDistance(Math.min(total, Math.max(0, m) + 30));
+    if (!here) return App.heading;
+    if (!ahead || (ahead.lat === here.lat && ahead.lng === here.lng)) {
+        const behind = pointAtDistance(Math.max(0, m - 30)); // at the very end: incoming segment
+        return behind ? bearingDeg(behind, here) : App.heading;
+    }
+    return bearingDeg(here, ahead);
+}
+function updateTurnArrow(info) {
+    if (!App.route || !info || !info.step || !info.step.maneuver || info.distToEndM >= 400) {
+        App.turnArrowDeg = null; App.turnArrowStep = -1;
+        return;
+    }
+    const target = signedDeltaDeg(App.heading, routeBearingAt(info.step.endM));
+    if (App.turnArrowDeg == null) {
+        App.turnArrowDeg = target; // first sight of the pill: show the true angle at once
+    } else {
+        App.turnArrowDeg += signedDeltaDeg(App.turnArrowDeg, target) * 0.35;
+    }
+    App.turnArrowStep = info.idx;
+    const el = $('turn-pill-arrow');
+    if (el) el.style.transform = 'rotate(' + App.turnArrowDeg.toFixed(0) + 'deg)';
+}
+
 /* ---------- precision arrow (spec §4) ---------- */
 function updatePrecisionArrow(info, coveredM) {
     const wrap = $('precision-arrow-wrap');
@@ -854,9 +909,23 @@ function updatePrecisionArrow(info, coveredM) {
     wrap.style.opacity = isComplexStep(info.step) && info.distToEndM < 300 ? 1 : 0.55;
 }
 
-/* ---------- Street View at complex junctions (spec §3) ---------- */
+/* ---------- Street View panel show/hide (shared by auto + manual) ---------- */
+function setSvLabel(text) { const el = $('streetview-label-text'); if (el) el.textContent = text; }
+function showStreetViewPanel() {
+    $('streetview-panel').style.display = 'block';
+    $('streetview-label').style.display = 'block';
+    if (App.panorama) App.panorama.setVisible(true);
+}
+function hideStreetViewPanel() {
+    if (App.panorama) App.panorama.setVisible(false);
+    $('streetview-panel').style.display = 'none';
+    $('streetview-label').style.display = 'none';
+}
+
+/* ---------- Street View at complex junctions (spec §3, automatic) ---------- */
 function checkStreetView(info, coveredM) {
     if (!App.panorama || !App.svService) return;
+    if (App.svManual) return; // the driver's manual eye-level view wins
     if (App.svTimer) return; // already showing
     if (!isComplexStep(info.step)) return;
     if (App.svShownForStep === info.idx) return;
@@ -868,20 +937,76 @@ function checkStreetView(info, coveredM) {
     if (!approach || !target) return;
     const heading = bearingDeg(approach, target);
     App.svService.getPanorama({ location: approach, radius: 50 }, (data, status) => {
+        if (App.svManual) return; // manual view took over while this was in flight
         if (status !== 'OK' || !data || !data.location) return; // no coverage: skip silently
         App.panorama.setPosition(data.location.latLng);
         App.panorama.setPov({ heading, pitch: 0 });
-        $('streetview-panel').style.display = 'block';
-        $('streetview-label').style.display = 'block';
-        App.panorama.setVisible(true);
+        setSvLabel('Junction ahead — eye-level view');
+        showStreetViewPanel();
         App.svTimer = setTimeout(hideStreetView, 4000); // 3–5s per spec
     });
 }
 function hideStreetView() {
-    if (App.panorama) App.panorama.setVisible(false);
-    $('streetview-panel').style.display = 'none';
-    $('streetview-label').style.display = 'none';
     App.svTimer = null;
+    if (App.svManual) return; // manual view stays until the driver taps the car arrow
+    hideStreetViewPanel();
+}
+
+/* ---------- Manual eye-level Street View (tap the car arrow) ----------
+   Tapping the vehicle marker toggles a REAL StreetViewPanorama at the
+   vehicle's position, aimed along the route's direction of travel.
+   Coexistence with the automatic junction preview: manual wins while
+   active (checkStreetView stands down, an in-progress auto preview's
+   timer is cancelled); closing manual returns to the overhead map and
+   the automatic behavior resumes on the next GPS fix. The HUD (pills,
+   dashcam, bottom bar) is all z-20+, above the panel's z-15, so it
+   stays pinned over the panorama. No coverage -> honest toast, and the
+   panel is never shown (no black screen). */
+function toggleEyeLevelView() {
+    if (!App.panorama || !App.svService) { showMsg('Map is still loading — try again in a moment.'); return; }
+    if (App.svManual) { closeEyeLevelView(); return; }
+    openEyeLevelView();
+}
+function eyeLevelHeading() {
+    if (App.route && App.pos) return routeBearingAt(projectOnRoute(App.pos).coveredM);
+    return App.heading;
+}
+function openEyeLevelView() {
+    if (App.svTimer) { clearTimeout(App.svTimer); App.svTimer = null; } // manual takes over an auto preview
+    const pos = App.pos || (App.map && App.map.getCenter() ? (() => { const c = App.map.getCenter(); return { lat: c.lat(), lng: c.lng() }; })() : null);
+    if (!pos) { showMsg('Waiting for GPS…'); return; }
+    const heading = eyeLevelHeading();
+    App.svService.getPanorama({ location: pos, radius: 60 }, (data, status) => {
+        if (status !== 'OK' || !data || !data.location) {
+            showMsg('No Street View coverage at this spot.');
+            return; // stay on the map — never a black screen
+        }
+        App.svManual = true;
+        App.svManualPos = { lat: pos.lat, lng: pos.lng };
+        App.panorama.setPosition(data.location.latLng);
+        App.panorama.setPov({ heading, pitch: 0 });
+        setSvLabel('Eye-level view — tap the car arrow to go back');
+        showStreetViewPanel();
+    });
+}
+function closeEyeLevelView() {
+    App.svManual = false;
+    App.svManualPos = null;
+    hideStreetViewPanel();
+}
+/* While manual view is open, keep it aimed along travel and re-anchor it
+   to the nearest panorama as the vehicle moves (>25 m). If a new spot has
+   no coverage, the last panorama stays up rather than going black. */
+function updateManualStreetView() {
+    if (!App.svManual || !App.pos || !App.panorama || !App.svService) return;
+    App.panorama.setPov({ heading: eyeLevelHeading(), pitch: 0 });
+    if (App.svManualPos && haversineM(App.svManualPos, App.pos) > 25) {
+        App.svManualPos = { lat: App.pos.lat, lng: App.pos.lng };
+        App.svService.getPanorama({ location: App.pos, radius: 60 }, (data, status) => {
+            if (!App.svManual) return;
+            if (status === 'OK' && data && data.location) App.panorama.setPosition(data.location.latLng);
+        });
+    }
 }
 
 /* ---------- arrival ---------- */
@@ -1104,7 +1229,7 @@ boot();
 startGps();
 
 /* Exposed for the local test harness (harmless in production) */
-window.__GPS_APP__ = { App, CONFIG, rampColor, haversineM, bearingDeg, normalizeRoute, currentStepInfo, isComplexStep, secondsTo, renderPills, renderLanes, triggerArrivalPrompt, Dash, projectOnRoute, pointAtDistance };
+window.__GPS_APP__ = { App, CONFIG, rampColor, haversineM, bearingDeg, signedDeltaDeg, normalizeRoute, currentStepInfo, isComplexStep, secondsTo, renderPills, renderLanes, triggerArrivalPrompt, Dash, projectOnRoute, pointAtDistance, routeBearingAt, updateTurnArrow, toggleEyeLevelView, checkStreetView, hideStreetView };
 </script>
 </body>
 </html>
