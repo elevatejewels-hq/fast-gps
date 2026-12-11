@@ -38,11 +38,14 @@
 
 <!-- TOP SEARCH BAR -->
 <div class="fixed top-3 left-3 right-3 z-20 flex gap-2 items-start pointer-events-none">
-    <div class="glass-card rounded-2xl flex items-center gap-2 px-3 py-2 pointer-events-auto flex-1 max-w-md">
-        <svg class="w-4 h-4 text-purple-300 shrink-0" fill="none" stroke="currentColor" stroke-width="2.2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M21 21l-4.35-4.35M17 10.5a6.5 6.5 0 11-13 0 6.5 6.5 0 0113 0z"/></svg>
-        <input id="dest-input" type="text" placeholder="Where to?" autocomplete="off"
-            class="bg-transparent outline-none text-sm w-full placeholder-gray-400 text-gray-100">
-        <button id="route-btn" class="shrink-0 text-[11px] font-bold px-2.5 py-1 rounded-lg bg-purple-600/70 border border-purple-400/50 hover:bg-purple-600">GO</button>
+    <div class="relative pointer-events-auto flex-1 max-w-md">
+        <div class="glass-card rounded-2xl flex items-center gap-2 px-3 py-2">
+            <svg class="w-4 h-4 text-purple-300 shrink-0" fill="none" stroke="currentColor" stroke-width="2.2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M21 21l-4.35-4.35M17 10.5a6.5 6.5 0 11-13 0 6.5 6.5 0 0113 0z"/></svg>
+            <input id="dest-input" type="text" placeholder="Where to?" autocomplete="off"
+                class="bg-transparent outline-none text-sm w-full placeholder-gray-400 text-gray-100">
+            <button id="route-btn" class="shrink-0 text-[11px] font-bold px-2.5 py-1 rounded-lg bg-purple-600/70 border border-purple-400/50 hover:bg-purple-600">GO</button>
+        </div>
+        <div id="ac-dropdown" class="hidden absolute left-0 right-0 top-full mt-2 glass-card rounded-2xl overflow-hidden z-50 max-h-64 overflow-y-auto"></div>
     </div>
     <div id="status-badge" class="glass-card rounded-xl px-3 py-2 text-[11px] text-gray-300 pointer-events-auto hidden sm:flex items-center gap-2">
         <span id="status-dot" class="w-2 h-2 rounded-full bg-amber-400 animate-pulse"></span>
@@ -157,7 +160,7 @@
 <div id="key-screen" class="fixed inset-0 z-50 hidden items-center justify-center bg-[#050508]/95 backdrop-blur-md p-4">
     <div class="glass-card w-full max-w-sm rounded-3xl p-6 bg-[#151026]/95">
         <h3 class="text-lg font-bold mb-1">Google Maps API Key Needed</h3>
-        <p class="text-xs text-gray-300 leading-relaxed mb-4">This GPS needs a Google Maps API key (Maps JavaScript API + Directions + Street View + Roads). Paste your key below — it is stored <b>only on this device</b> and never sent anywhere except Google.</p>
+        <p class="text-xs text-gray-300 leading-relaxed mb-4">This GPS needs a Google Maps API key (Maps JavaScript API + Routes + Places + Street View + Roads). Paste your key below — it is stored <b>only on this device</b> and never sent anywhere except Google.</p>
         <input id="key-input" type="text" placeholder="AIza…" class="w-full bg-black/40 border border-purple-500/30 rounded-xl px-3 py-2.5 text-sm outline-none mb-3">
         <button id="key-save-btn" class="w-full py-2.5 rounded-xl bg-gradient-to-r from-purple-600 to-pink-600 text-white font-semibold text-sm">Save Key &amp; Start</button>
         <p id="key-error" class="hidden text-[11px] text-rose-300 mt-2"></p>
@@ -181,7 +184,7 @@ const KEY_STORAGE = 'gpsNavApiKey';
 
 const App = {
     key: '', map: null, panorama: null, svService: null,
-    directionsService: null, geocoder: null,
+    geocoder: null,
     pos: null, prevPos: null, heading: 0, speedMph: 0, hasGps: false,
     watchId: null,
     routes: [], activeRouteIdx: 0, route: null, // normalized active route
@@ -284,7 +287,7 @@ function loadMapsApi() {
     window.__gpsInit = initMap;
     window.gm_authFailure = () => { setStatus('API key rejected by Google', 'bg-rose-500'); showMsg('Google rejected this API key. Check the key and enabled APIs.', 6000); };
     const s = document.createElement('script');
-    s.src = 'https://maps.googleapis.com/maps/api/js?key=' + encodeURIComponent(App.key) + '&libraries=places,geometry&callback=__gpsInit&loading=async';
+    s.src = 'https://maps.googleapis.com/maps/api/js?key=' + encodeURIComponent(App.key) + '&libraries=geometry&callback=__gpsInit&loading=async';
     s.async = true; s.defer = true;
     s.onerror = () => { setStatus('Map failed to load', 'bg-rose-500'); showMsg('Could not load Google Maps. Check your connection.', 6000); };
     document.head.appendChild(s);
@@ -297,7 +300,6 @@ function initMap() {
         disableDefaultUI: true, gestureHandling: 'greedy',
         backgroundColor: '#050508',
     });
-    App.directionsService = new google.maps.DirectionsService();
     App.geocoder = new google.maps.Geocoder();
     App.svService = new google.maps.StreetViewService();
     App.panorama = new google.maps.StreetViewPanorama($('streetview-panel'), {
@@ -321,94 +323,260 @@ function initMap() {
 /* ============================================================
    SEARCH + ROUTING
    ============================================================ */
+/* ============================================================
+   SEARCH — Places API (New) over REST. The legacy Places
+   Autocomplete widget / PlacesService are NOT used: new Google
+   Cloud projects cannot enable the legacy Places API.
+   The same on-device stored key is sent as X-Goog-Api-Key.
+   ============================================================ */
 let chosenPlace = null;
+let acSessionToken = null;
+let acDebounce = null;
+function newSessionToken() {
+    return 's' + Date.now().toString(36) + Math.random().toString(36).slice(2, 10);
+}
+function apiHeaders(extra) {
+    return Object.assign({ 'X-Goog-Api-Key': App.key }, extra || {});
+}
+function escapeHtml(s) { const d = document.createElement('div'); d.textContent = s || ''; return d.innerHTML; }
+function hideAcDropdown() { const dd = $('ac-dropdown'); if (dd) dd.classList.add('hidden'); }
+function locationBiasBody() {
+    return App.pos ? { circle: { center: { latitude: App.pos.lat, longitude: App.pos.lng }, radius: 50000 } } : undefined;
+}
+
 function setupAutocomplete() {
-    if (!(google.maps.places && google.maps.places.Autocomplete)) return;
-    const ac = new google.maps.places.Autocomplete($('dest-input'), { fields: ['geometry', 'name', 'formatted_address'] });
-    ac.addListener('place_changed', () => {
-        const p = ac.getPlace();
-        if (p && p.geometry && p.geometry.location) {
-            chosenPlace = { lat: p.geometry.location.lat(), lng: p.geometry.location.lng(), name: p.name || p.formatted_address || 'Destination' };
-            requestRoute();
-        }
+    const input = $('dest-input');
+    input.addEventListener('input', () => {
+        chosenPlace = null;
+        clearTimeout(acDebounce);
+        const q = input.value.trim();
+        if (q.length < 3 || !App.key) { hideAcDropdown(); return; }
+        acDebounce = setTimeout(() => fetchSuggestions(q), 300);
     });
+    input.addEventListener('focus', () => {
+        const dd = $('ac-dropdown');
+        if (input.value.trim().length >= 3 && dd && dd.children.length) dd.classList.remove('hidden');
+    });
+    document.addEventListener('click', (e) => {
+        const dd = $('ac-dropdown');
+        if (dd && !dd.contains(e.target) && e.target !== input) hideAcDropdown();
+    });
+}
+function fetchSuggestions(q) {
+    if (!acSessionToken) acSessionToken = newSessionToken();
+    const body = { input: q, sessionToken: acSessionToken, languageCode: 'en' };
+    const bias = locationBiasBody();
+    if (bias) body.locationBias = bias;
+    fetch('https://places.googleapis.com/v1/places:autocomplete', {
+        method: 'POST',
+        headers: apiHeaders({ 'Content-Type': 'application/json' }),
+        body: JSON.stringify(body),
+    }).then(r => r.ok ? r.json() : Promise.reject(new Error('autocomplete ' + r.status)))
+      .then(j => renderSuggestions(j.suggestions || []))
+      .catch(() => hideAcDropdown());
+}
+function renderSuggestions(suggestions) {
+    const dd = $('ac-dropdown');
+    const items = suggestions.filter(s => s.placePrediction && s.placePrediction.placeId);
+    if (!items.length) { hideAcDropdown(); return; }
+    dd.innerHTML = items.map(s => {
+        const pp = s.placePrediction;
+        const sf = pp.structuredFormat || {};
+        const main = (sf.mainText && sf.mainText.text) || (pp.text && pp.text.text) || 'Place';
+        const sub = (sf.secondaryText && sf.secondaryText.text) || '';
+        return '<div class="ac-item px-3 py-2.5 cursor-pointer hover:bg-white/10 border-b border-white/5" data-place-id="' + escapeHtml(pp.placeId) + '">' +
+            '<div class="text-sm text-gray-100">' + escapeHtml(main) + '</div>' +
+            (sub ? '<div class="text-[11px] text-gray-400">' + escapeHtml(sub) + '</div>' : '') + '</div>';
+    }).join('');
+    dd.classList.remove('hidden');
+    dd.querySelectorAll('.ac-item').forEach(el => {
+        el.addEventListener('mousedown', (e) => { e.preventDefault(); selectSuggestion(el.getAttribute('data-place-id')); });
+    });
+}
+function selectSuggestion(placeId) {
+    hideAcDropdown();
+    const url = 'https://places.googleapis.com/v1/places/' + encodeURIComponent(placeId) +
+        (acSessionToken ? '?sessionToken=' + encodeURIComponent(acSessionToken) : '');
+    fetch(url, { headers: apiHeaders({ 'X-Goog-FieldMask': 'location,displayName,formattedAddress' }) })
+        .then(r => r.ok ? r.json() : Promise.reject(new Error('details ' + r.status)))
+        .then(p => {
+            acSessionToken = null; // a Places session ends when details are fetched
+            if (!p || !p.location) { showMsg('Could not load that place.'); return; }
+            chosenPlace = { lat: p.location.latitude, lng: p.location.longitude, name: (p.displayName && p.displayName.text) || p.formattedAddress || 'Destination' };
+            $('dest-input').value = chosenPlace.name;
+            requestRoute();
+        })
+        .catch(() => showMsg('Could not load that place. Check your connection.'));
+}
+/* Places API (New) text search — fallback when the Geocoder finds nothing */
+function searchTextFallback(q) {
+    if (!App.key) { showMsg('Map is still loading — try again in a moment.'); return; }
+    const body = { textQuery: q, languageCode: 'en' };
+    const bias = locationBiasBody();
+    if (bias) body.locationBias = bias;
+    fetch('https://places.googleapis.com/v1/places:searchText', {
+        method: 'POST',
+        headers: apiHeaders({ 'Content-Type': 'application/json', 'X-Goog-FieldMask': 'places.location,places.displayName,places.formattedAddress' }),
+        body: JSON.stringify(body),
+    }).then(r => r.ok ? r.json() : Promise.reject(new Error('searchText ' + r.status)))
+      .then(j => {
+          const p = j.places && j.places[0];
+          if (!p || !p.location) { showMsg('Could not find that place. Try a fuller address.'); return; }
+          chosenPlace = { lat: p.location.latitude, lng: p.location.longitude, name: (p.displayName && p.displayName.text) || p.formattedAddress || q };
+          requestRoute();
+      })
+      .catch(() => showMsg('Could not find that place. Try a fuller address.'));
 }
 $('route-btn').addEventListener('click', () => {
     const q = $('dest-input').value.trim();
     if (chosenPlace && (!q || q === chosenPlace.name)) { requestRoute(); return; }
     if (!q) { showMsg('Type a destination first.'); return; }
-    if (!App.geocoder) { showMsg('Map is still loading — try again in a moment.'); return; }
+    hideAcDropdown();
+    if (!App.geocoder) { searchTextFallback(q); return; }
     App.geocoder.geocode({ address: q }, (results, status) => {
         if (status === 'OK' && results[0]) {
             const loc = results[0].geometry.location;
             chosenPlace = { lat: loc.lat(), lng: loc.lng(), name: results[0].formatted_address || q };
             requestRoute();
-        } else { showMsg('Could not find that place. Try a fuller address.'); }
+        } else { searchTextFallback(q); }
     });
 });
-$('dest-input').addEventListener('input', () => { chosenPlace = null; });
 
 function requestRoute() {
     if (!chosenPlace) { showMsg('Choose a destination first.'); return; }
-    if (!App.directionsService) { showMsg('Map is still loading — try again in a moment.'); return; }
+    if (!App.map) { showMsg('Map is still loading — try again in a moment.'); return; }
     const origin = App.pos ? { lat: App.pos.lat, lng: App.pos.lng } : App.map.getCenter();
     const originVal = (origin && origin.lat !== undefined) ? { lat: origin.lat, lng: origin.lng } : { lat: origin.lat(), lng: origin.lng() };
     setStatus('Routing…', 'bg-amber-400 animate-pulse');
-    App.directionsService.route({
-        origin: originVal,
-        destination: { lat: chosenPlace.lat, lng: chosenPlace.lng },
-        travelMode: google.maps.TravelMode.DRIVING,
-        provideRouteAlternatives: true,
-        drivingOptions: { departureTime: new Date(), trafficModel: 'bestguess' },
-    }, (result, status) => {
-        if (status !== 'OK' || !result || !result.routes.length) {
-            setStatus('No route found', 'bg-rose-500');
-            showMsg('No driving route found to that destination.');
-            return;
-        }
-        App.routes = result.routes.map(normalizeRoute);
-        App.activeRouteIdx = 0;
-        App.arrived = false;
-        App.svShownForStep = -1;
-        applyRoute(0);
-        renderDrawer();
-        setStatus('Navigating', 'bg-emerald-400');
-        App.navigating = true;
-        $('end-trip-btn').classList.remove('hidden');
-        fetchSpeedLimit(true);
-    });
+    computeRoutes(originVal, { lat: chosenPlace.lat, lng: chosenPlace.lng })
+        .then(json => {
+            if (!json || !json.routes || !json.routes.length) {
+                setStatus('No route found', 'bg-rose-500');
+                showMsg('No driving route found to that destination.');
+                return;
+            }
+            App.routes = json.routes.map(normalizeRoute);
+            App.activeRouteIdx = 0;
+            App.arrived = false;
+            App.svShownForStep = -1;
+            applyRoute(0);
+            renderDrawer();
+            setStatus('Navigating', 'bg-emerald-400');
+            App.navigating = true;
+            $('end-trip-btn').classList.remove('hidden');
+            fetchSpeedLimit(true);
+        })
+        .catch(err => {
+            setStatus('Routing failed', 'bg-rose-500');
+            showMsg('Routing failed — ' + (err && err.message ? err.message : 'check your connection and that the Routes API is enabled.'), 6000);
+        });
 }
 
-/* Normalize a DirectionsRoute into flat path + steps with cumulative distances */
+/* ============================================================
+   ROUTING — Routes API (New) computeRoutes over REST, replacing
+   the legacy DirectionsService (new projects cannot enable the
+   legacy Directions API). Traffic-aware duration comes from
+   routingPreference TRAFFIC_AWARE_OPTIMAL: `duration` is the
+   in-traffic time, `staticDuration` the free-flow time.
+   ============================================================ */
+const ROUTES_FIELD_MASK = [
+    'routes.distanceMeters', 'routes.duration', 'routes.staticDuration',
+    'routes.description', 'routes.warnings', 'routes.localizedValues',
+    'routes.polyline.encodedPolyline', 'routes.travelAdvisory.tollInfo',
+    'routes.legs.distanceMeters', 'routes.legs.duration', 'routes.legs.staticDuration',
+    'routes.legs.startLocation', 'routes.legs.endLocation',
+    'routes.legs.steps.distanceMeters', 'routes.legs.steps.staticDuration',
+    'routes.legs.steps.polyline', 'routes.legs.steps.startLocation', 'routes.legs.steps.endLocation',
+    'routes.legs.steps.navigationInstruction', 'routes.legs.steps.localizedValues',
+].join(',');
+function computeRoutes(origin, dest) {
+    const body = {
+        origin: { location: { latLng: { latitude: origin.lat, longitude: origin.lng } } },
+        destination: { location: { latLng: { latitude: dest.lat, longitude: dest.lng } } },
+        travelMode: 'DRIVE',
+        routingPreference: 'TRAFFIC_AWARE_OPTIMAL',
+        computeAlternativeRoutes: true,
+        departureTime: new Date().toISOString(),
+        units: 'IMPERIAL',
+        languageCode: 'en-US',
+    };
+    return fetch('https://routes.googleapis.com/directions/v2:computeRoutes', {
+        method: 'POST',
+        headers: apiHeaders({ 'Content-Type': 'application/json', 'X-Goog-FieldMask': ROUTES_FIELD_MASK }),
+        body: JSON.stringify(body),
+    }).then(r => r.json().catch(() => ({})).then(j => {
+        if (!r.ok) throw new Error((j.error && j.error.message) || ('Routes API HTTP ' + r.status));
+        return j;
+    }));
+}
+
+function parseDurationSec(d) {
+    if (d == null) return 0;
+    if (typeof d === 'number') return d;
+    const n = parseFloat(String(d).replace(/s$/, ''));
+    return isNaN(n) ? 0 : n;
+}
+/* Routes API maneuvers are enums (TURN_SHARP_LEFT, RAMP_RIGHT, KEEP_LEFT…);
+   convert to the kebab shape the pills / lanes / junction logic already use. */
+function maneuverKebab(m) { return (m || '').toLowerCase().replace(/_/g, '-'); }
+function fmtDistanceText(m) {
+    if (m >= 1609.34) return (m / 1609.34).toFixed(1) + ' mi';
+    return Math.round(m * 3.28084) + ' ft';
+}
+function fmtDurationText(sec) {
+    const min = Math.round(sec / 60);
+    if (min >= 60) return Math.floor(min / 60) + ' h ' + (min % 60) + ' min';
+    return Math.max(1, min) + ' min';
+}
+function decodePolylineStr(s) {
+    if (!s || !(google.maps.geometry && google.maps.geometry.encoding)) return [];
+    try { return google.maps.geometry.encoding.decodePath(s).map(p => ({ lat: p.lat(), lng: p.lng() })); }
+    catch (e) { return []; }
+}
+
+/* Normalize a Routes API route into flat path + steps with cumulative distances.
+   Output shape is identical to the old Directions-based normalizer, so the
+   route line, pills, lanes, Street View triggers and precision arrow are unchanged. */
 function normalizeRoute(route) {
-    const leg = route.legs[0];
-    const path = route.overview_path.map(p => ({ lat: p.lat(), lng: p.lng() }));
+    const leg = (route.legs && route.legs[0]) || {};
+    let path = decodePolylineStr(route.polyline && route.polyline.encodedPolyline);
+    if (!path.length) { // fall back to stitching the step polylines
+        (leg.steps || []).forEach(st => { path = path.concat(decodePolylineStr(st.polyline && st.polyline.encodedPolyline)); });
+    }
     const cum = [0];
     for (let i = 1; i < path.length; i++) cum.push(cum[i - 1] + haversineM(path[i - 1], path[i]));
-    const totalM = cum[cum.length - 1] || leg.distance.value;
+    const distM = route.distanceMeters || leg.distanceMeters || 0;
+    const totalM = cum[cum.length - 1] || distM;
+    const locOf = l => (l && l.latLng) ? { lat: l.latLng.latitude, lng: l.latLng.longitude } : null;
     let acc = 0;
-    const steps = leg.steps.map(st => {
-        const startM = acc; acc += st.distance.value;
+    const steps = (leg.steps || []).map(st => {
+        const startM = acc; acc += st.distanceMeters || 0;
+        const nav = st.navigationInstruction || {};
         return {
-            maneuver: st.maneuver || '',
-            instruction: stripHtml(st.instructions),
-            distanceM: st.distance.value,
+            maneuver: maneuverKebab(nav.maneuver),
+            instruction: nav.instructions || '',
+            distanceM: st.distanceMeters || 0,
             startM, endM: acc,
-            endLoc: { lat: st.end_location.lat(), lng: st.end_location.lng() },
-            startLoc: { lat: st.start_location.lat(), lng: st.start_location.lng() },
+            endLoc: locOf(st.endLocation) || (path.length ? path[path.length - 1] : { lat: 0, lng: 0 }),
+            startLoc: locOf(st.startLocation) || (path.length ? path[0] : { lat: 0, lng: 0 }),
         };
     });
-    const durSec = (leg.duration_in_traffic || leg.duration).value;
-    const delayMin = leg.duration_in_traffic ? Math.max(0, Math.round((leg.duration_in_traffic.value - leg.duration.value) / 60)) : 0;
+    const durSec = parseDurationSec(route.duration != null ? route.duration : leg.duration);
+    const staticSec = parseDurationSec(route.staticDuration != null ? route.staticDuration : leg.staticDuration);
+    const delayMin = Math.max(0, Math.round((durSec - staticSec) / 60));
+    const lv = route.localizedValues || {};
+    const tollInfo = route.travelAdvisory && route.travelAdvisory.tollInfo;
+    const hasTolls = !!((tollInfo && tollInfo.estimatedPrice && tollInfo.estimatedPrice.length) ||
+        /toll/i.test((route.warnings || []).join(' ') + ' ' + steps.map(s => s.instruction).join(' ')));
     return {
         path, cum, totalM, steps, delayMin,
         durationSec: durSec,
-        distanceText: leg.distance.text,
-        durationText: (leg.duration_in_traffic || leg.duration).text,
-        summary: route.summary || '',
+        distanceText: (lv.distance && lv.distance.text) || fmtDistanceText(distM || totalM),
+        durationText: (lv.duration && lv.duration.text) || fmtDurationText(durSec),
+        summary: route.description || '',
         warnings: route.warnings || [],
-        hasTolls: /toll/i.test((route.warnings || []).join(' ') + ' ' + leg.steps.map(s => s.instructions).join(' ')),
-        endAddress: leg.end_address || '',
+        hasTolls,
+        endAddress: chosenPlace ? chosenPlace.name : '',
     };
 }
 
@@ -663,7 +831,7 @@ function renderPills(info, coveredM) {
             '<div class="pill-circle bg-blue-600/35 border border-blue-400/70 text-blue-200 font-bold text-sm tabular-nums shadow-[0_0_10px_rgba(59,130,246,0.3)]">' + Math.round(App.speedMph) + '</div>' +
             limitHtml + '</div>');
     }
-    // hazard pill: ONLY from real traffic data (Directions duration_in_traffic delay on this route)
+    // hazard pill: ONLY from real traffic data (Routes API in-traffic vs free-flow delay on this route)
     if (App.trafficDelayMin >= 3) {
         pills.push('<div class="right-pill border border-amber-400/50 bg-amber-500/15 py-1.5 pl-2 pr-4 flex items-center gap-3">' +
             '<div class="pill-circle bg-amber-500/25 border border-amber-400/70 shadow-[0_0_10px_rgba(251,191,36,0.25)]">' +
